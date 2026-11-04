@@ -82,9 +82,86 @@ class FirebaseService {
     }
   }
 
+  _toFirestoreValue(val) {
+    if (val === null || val === undefined) return { nullValue: null };
+    if (typeof val === 'boolean') return { booleanValue: val };
+    if (typeof val === 'number') {
+      return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+    }
+    if (typeof val === 'string') return { stringValue: val };
+    if (Array.isArray(val)) {
+      return { arrayValue: { values: val.map(v => this._toFirestoreValue(v)) } };
+    }
+    if (typeof val === 'object') {
+      const fields = {};
+      for (const k of Object.keys(val)) {
+        fields[k] = this._toFirestoreValue(val[k]);
+      }
+      return { mapValue: { fields } };
+    }
+    return { stringValue: String(val) };
+  }
+
+  _fromFirestoreValue(val) {
+    if (!val) return null;
+    if (val.stringValue !== undefined) return val.stringValue;
+    if (val.doubleValue !== undefined) return Number(val.doubleValue);
+    if (val.integerValue !== undefined) return Number(val.integerValue);
+    if (val.booleanValue !== undefined) return val.booleanValue;
+    if (val.timestampValue !== undefined) return val.timestampValue;
+    if (val.nullValue !== undefined) return null;
+    if (val.arrayValue) {
+      return (val.arrayValue.values || []).map(v => this._fromFirestoreValue(v));
+    }
+    if (val.mapValue) {
+      const res = {};
+      const fields = val.mapValue.fields || {};
+      for (const k of Object.keys(fields)) {
+        res[k] = this._fromFirestoreValue(fields[k]);
+      }
+      return res;
+    }
+    return null;
+  }
+
+  /**
+   * إضافة عملية جديدة إلى مستند العمليات الموحد users/{uid}/transactions/history
+   */
+  async appendTransactionToHistory(uid, newRecord) {
+    try {
+      const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
+      const res = await fetch(historyUrl);
+      let list = [];
+      if (res.ok) {
+        const json = await res.json();
+        const rawValues = json.fields?.list?.arrayValue?.values || [];
+        list = rawValues.map(v => this._fromFirestoreValue(v)).filter(Boolean);
+      }
+      // إدراج الحركة الجديدة في أول المصفوفة (الأحدث)
+      list.unshift(newRecord);
+      if (list.length > 2000) {
+        list = list.slice(0, 2000);
+      }
+      const payload = JSON.stringify({
+        fields: {
+          totalCount: { integerValue: String(list.length) },
+          lastUpdated: { timestampValue: new Date().toISOString() },
+          list: this._toFirestoreValue(list)
+        }
+      });
+      await fetch(historyUrl, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload
+      });
+    } catch (e) {
+      console.warn('Failed to append transaction to history document:', e);
+    }
+  }
+
   /**
    * جلب حركات وعمليات عميل محدد مباشرة من فايربيس بدون أي كاش نهائياً
-   * Live direct fetch from Firestore REST API (Zero Cache)
+   * يعتمد أساساً على المستند الموحد users/{uid}/transactions/history (قراءة واحدة فقط لـ 2000 عملية)
    */
   async fetchCustomerTransactionsDirect(customerId, accountNumber = null) {
     try {
@@ -114,52 +191,37 @@ class FirebaseService {
         console.warn('Could not fetch live customer doc:', e);
       }
 
-      // 2. جلب الحركات مباشرة من المسار الفرعي الحقيقي: users/{uid}/transactions
       const transactions = [];
       const seenIds = new Set();
-      let pageToken = '';
-      let pageCount = 0;
 
+      // 2. القراءة السريعة والموفرة من المستند الموحد users/{uid}/transactions/history
       try {
-        do {
-          pageCount++;
-          let txUrl = `${this.baseUrl}/users/${uid}/transactions?pageSize=300&key=${this.apiKey}`;
-          if (pageToken) {
-            txUrl += `&pageToken=${encodeURIComponent(pageToken)}`;
-          }
-
-          const txRes = await fetch(txUrl);
-          if (!txRes.ok) break;
-
-          const txData = await txRes.json();
-          const docs = txData.documents || [];
-
-          docs.forEach(doc => {
-            const f = doc.fields || {};
-            const docId = doc.name.split('/').pop();
+        const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
+        const hRes = await fetch(historyUrl);
+        if (hRes.ok) {
+          const hData = await hRes.json();
+          const rawItems = hData.fields?.list?.arrayValue?.values || [];
+          rawItems.forEach(itemVal => {
+            const item = this._fromFirestoreValue(itemVal);
+            if (!item) return;
+            const docId = item.id || item.transactionId || item.transid || '';
             if (seenIds.has(docId)) return;
             seenIds.add(docId);
 
-            const amount = Number(f.amount?.doubleValue ?? f.amount?.integerValue ?? f.amount?.stringValue ?? 0);
-            const typeName = f.transactionType?.stringValue || f.operationType?.stringValue || f.type?.stringValue || 'عملية مستخدم';
-            const rawDate = f.transactionDate?.timestampValue || f.createdAt?.timestampValue || f.preparationDate?.timestampValue || doc.createTime;
-            const dateFormatted = rawDate ? new Date(rawDate).toLocaleString('ar-YE') : '';
-            const prevBal = Number(f.previousBalance?.doubleValue ?? f.previousBalance?.integerValue ?? f.previousBalance?.stringValue ?? 0);
-            const newBal = Number(f.newBalance?.doubleValue ?? f.newBalance?.integerValue ?? f.newBalance?.stringValue ?? 0);
-            const receipt = f.transactionId?.stringValue || f.transid?.stringValue || f.operationId?.stringValue || f.receiptNumber?.stringValue || f.cardNumber?.stringValue || f.targetPhone?.stringValue || docId;
-            const networkName = f.networkName?.stringValue || f.network?.stringValue || '';
-            const destName = f.notes?.stringValue || networkName || f.className?.stringValue || f.targetPhone?.stringValue || typeName;
-
+            const amount = Number(item.amount || 0);
+            const prevBal = Number(item.previousBalance || 0);
+            const newBal = Number(item.newBalance || 0);
+            const typeName = item.transactionType || item.operationType || 'عملية مستخدم';
             const isDebit = (prevBal > newBal) || typeName.includes('سحب') || typeName.includes('سداد') || typeName.includes('تسديد') || typeName.includes('شراء') || typeName.includes('تحويل إلى') || (amount < 0);
-            const isCredit = (newBal > prevBal) || typeName.includes('شحن') || typeName.includes('إيداع') || typeName.includes('تغذية') || typeName.includes('استرجاع') || typeName.includes('تحويل من');
+            const isCredit = (newBal > prevBal) || typeName.includes('شحن') || typeName.includes('إيداع') || typeName.includes('تغذية');
 
             transactions.push({
-              trxId: f.transactionId?.stringValue || f.transid?.stringValue || f.operationId?.stringValue || docId,
+              trxId: item.transactionId || docId,
               id: docId,
               type: isDebit ? 'customer_withdraw' : (isCredit ? 'customer_deposit' : 'customer_operation'),
               typeName: typeName,
-              date: dateFormatted,
-              rawDate: rawDate,
+              date: item.date ? new Date(item.date).toLocaleString('ar-YE') : '',
+              rawDate: item.date,
               amount: Math.abs(amount),
               direction: isDebit ? 'debit' : 'credit',
               source: 'customer',
@@ -167,58 +229,57 @@ class FirebaseService {
               customerId: uid,
               accountNumber: accNum || liveCustomer.accountNumber,
               destination: 'service',
-              destinationName: destName,
-              receiptNumber: receipt,
-              targetPhone: f.targetPhone?.stringValue || f.recipientPhoneNumber?.stringValue || '',
-              notes: f.notes?.stringValue || '',
-              description: `${typeName} ${f.notes?.stringValue ? `(${f.notes.stringValue})` : ''} بمبلغ ${Math.abs(amount).toLocaleString()} ريال`,
+              destinationName: item.notes || item.network || typeName,
+              receiptNumber: item.transactionId || item.cardNumber || item.targetPhone || docId,
+              cardNumber: item.cardNumber || '',
+              network: item.network || '',
+              category: item.category || '',
+              targetPhone: item.targetPhone || '',
+              notes: item.notes || '',
+              description: `${typeName} ${item.notes ? `(${item.notes})` : ''} بمبلغ ${Math.abs(amount).toLocaleString()} ريال`,
               sourceBalanceBefore: prevBal,
               sourceBalanceAfter: newBal,
-              status: f.status?.stringValue || 'completed'
+              status: item.status || 'completed'
             });
           });
-
-          pageToken = txData.nextPageToken || '';
-        } while (pageToken && pageCount < 5);
-      } catch (e) {
-        console.warn('Error fetching user sub-collection transactions:', e);
+        }
+      } catch (hErr) {
+        console.warn('Error reading history document, falling back:', hErr);
       }
 
-      // 3. Fallback عبر استعلام collectionGroup عام في حال عدم العثور على عمليات في المسار المباشر
-      if (transactions.length === 0 && uid) {
+      // 3. Fallback عبر جلب الحركات الفردية إن لم يكن المستند الموحد جاهزاً بعد
+      if (transactions.length === 0) {
         try {
-          const qUrl = `${this.baseUrl}:runQuery?key=${this.apiKey}`;
-          const qRes = await fetch(qUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              structuredQuery: {
-                from: [{ collectionId: 'transactions', allDescendants: true }],
-                limit: 500
-              }
-            })
-          });
-          if (qRes.ok) {
-            const qData = await qRes.json();
-            (qData || []).forEach(item => {
-              if (!item.document) return;
-              const doc = item.document;
-              const docName = doc.name || '';
-              const f = doc.fields || {};
-              const docUserId = f.userId?.stringValue || '';
-              const isMatch = docName.includes(`/users/${uid}/`) || docUserId === uid || (accNum && f.accountNumber?.stringValue === accNum);
-              if (!isMatch) return;
+          let pageToken = '';
+          let pageCount = 0;
+          do {
+            pageCount++;
+            let txUrl = `${this.baseUrl}/users/${uid}/transactions?pageSize=300&key=${this.apiKey}`;
+            if (pageToken) txUrl += `&pageToken=${encodeURIComponent(pageToken)}`;
+            const txRes = await fetch(txUrl);
+            if (!txRes.ok) break;
 
-              const docId = docName.split('/').pop();
+            const txData = await txRes.json();
+            const docs = txData.documents || [];
+
+            docs.forEach(doc => {
+              if (doc.name.endsWith('/transactions/history')) return;
+              const f = doc.fields || {};
+              const docId = doc.name.split('/').pop();
               if (seenIds.has(docId)) return;
               seenIds.add(docId);
 
               const amount = Number(f.amount?.doubleValue ?? f.amount?.integerValue ?? f.amount?.stringValue ?? 0);
-              const typeName = f.transactionType?.stringValue || f.operationType?.stringValue || 'عملية مستخدم';
+              const typeName = f.transactionType?.stringValue || f.operationType?.stringValue || f.type?.stringValue || 'عملية مستخدم';
               const rawDate = f.transactionDate?.timestampValue || f.createdAt?.timestampValue || f.preparationDate?.timestampValue || doc.createTime;
+              const dateFormatted = rawDate ? new Date(rawDate).toLocaleString('ar-YE') : '';
               const prevBal = Number(f.previousBalance?.doubleValue ?? f.previousBalance?.integerValue ?? f.previousBalance?.stringValue ?? 0);
               const newBal = Number(f.newBalance?.doubleValue ?? f.newBalance?.integerValue ?? f.newBalance?.stringValue ?? 0);
-              const isDebit = (prevBal > newBal) || typeName.includes('سحب') || typeName.includes('سداد') || typeName.includes('تسديد') || typeName.includes('شراء') || (amount < 0);
+              const receipt = f.transactionId?.stringValue || f.transid?.stringValue || f.operationId?.stringValue || f.receiptNumber?.stringValue || f.cardNumber?.stringValue || f.targetPhone?.stringValue || docId;
+              const networkName = f.networkName?.stringValue || f.network?.stringValue || '';
+              const destName = f.notes?.stringValue || networkName || f.className?.stringValue || f.targetPhone?.stringValue || typeName;
+
+              const isDebit = (prevBal > newBal) || typeName.includes('سحب') || typeName.includes('سداد') || typeName.includes('تسديد') || typeName.includes('شراء') || typeName.includes('تحويل إلى') || (amount < 0);
               const isCredit = (newBal > prevBal) || typeName.includes('شحن') || typeName.includes('إيداع') || typeName.includes('تغذية');
 
               transactions.push({
@@ -226,7 +287,7 @@ class FirebaseService {
                 id: docId,
                 type: isDebit ? 'customer_withdraw' : (isCredit ? 'customer_deposit' : 'customer_operation'),
                 typeName: typeName,
-                date: rawDate ? new Date(rawDate).toLocaleString('ar-YE') : '',
+                date: dateFormatted,
                 rawDate: rawDate,
                 amount: Math.abs(amount),
                 direction: isDebit ? 'debit' : 'credit',
@@ -234,17 +295,25 @@ class FirebaseService {
                 sourceName: liveCustomer.name,
                 customerId: uid,
                 accountNumber: accNum || liveCustomer.accountNumber,
-                destinationName: f.notes?.stringValue || f.networkName?.stringValue || typeName,
-                receiptNumber: f.transactionId?.stringValue || f.targetPhone?.stringValue || f.receiptNumber?.stringValue || docId,
+                destination: 'service',
+                destinationName: destName,
+                receiptNumber: receipt,
+                cardNumber: f.cardNumber?.stringValue || '',
+                network: networkName,
+                category: f.category?.stringValue || f.itemType?.stringValue || '',
+                targetPhone: f.targetPhone?.stringValue || f.recipientPhoneNumber?.stringValue || '',
                 notes: f.notes?.stringValue || '',
+                description: `${typeName} ${f.notes?.stringValue ? `(${f.notes.stringValue})` : ''} بمبلغ ${Math.abs(amount).toLocaleString()} ريال`,
                 sourceBalanceBefore: prevBal,
                 sourceBalanceAfter: newBal,
                 status: f.status?.stringValue || 'completed'
               });
             });
-          }
+
+            pageToken = txData.nextPageToken || '';
+          } while (pageToken && pageCount < 5);
         } catch (e) {
-          console.warn('Fallback runQuery error:', e);
+          console.warn('Error fetching fallback transactions:', e);
         }
       }
 
@@ -1092,7 +1161,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
 
     const trxId = this.engine.generateTrxId();
 
-    // 2. تسجيل قيد العملية في كولكشن transactions الفرعي للمالك في فايربيس ليظهر في تطبيقه
+    // 2. تسجيل قيد العملية في كولكشن transactions الفرعي للمالك في فايربيس وتحديث مستند history الموحد
     const txUrl = `${this.baseUrl}/users/${ownerUid}/transactions?key=${this.apiKey}`;
     await fetch(txUrl, {
       method: 'POST',
@@ -1112,6 +1181,24 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
         }
       })
     }).catch(e => console.warn('Could not record owner tx in firestore:', e));
+
+    this.appendTransactionToHistory(ownerUid, {
+      transactionId: trxId,
+      id: trxId,
+      transactionType: 'تغذية رصيد خاص',
+      operationType: 'تغذية رصيد خاص',
+      network: 'الرصيد الخاص',
+      category: 'تمويل',
+      cardNumber: '',
+      targetPhone: '771042329',
+      amount: numAmount,
+      previousBalance: currentBalance,
+      newBalance: newBalance,
+      status: 'completed',
+      date: new Date().toISOString(),
+      notes: notes || 'تغذية الرصيد الخاص بمالك النظام',
+      receiptNumber: receiptNumber || trxId
+    }).catch(e => console.warn('Could not append owner tx to history:', e));
 
     // 3. قيد العملية في المحرك المحاسبي المزدوج
     const accRes = this.engine.depositToOwnerPrivateBalance({
@@ -1180,7 +1267,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       throw new Error(errData.error?.message || `فشل تحديث الرصيد في فايربيس (${patchRes.status})`);
     }
 
-    // 2. تسجيل العملية في فرع حركات العميل في فايربيس
+    // 2. تسجيل العملية في فرع حركات العميل في فايربيس وتحديث المستند الموحد history
     const trxId = `DEP-${Date.now()}`;
     const txUrl = `${this.baseUrl}/users/${uid}/transactions?key=${this.apiKey}`;
     await fetch(txUrl, {
@@ -1202,6 +1289,26 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
         }
       })
     }).catch(e => console.warn('Could not record tx in firestore:', e));
+
+    this.appendTransactionToHistory(uid, {
+      transactionId: trxId,
+      id: trxId,
+      transactionType: 'تغذية رصيد (شحن)',
+      operationType: 'شحن رصيد عميل',
+      network: paymentMethod === 'bank' ? 'بنكي' : 'كاش',
+      category: 'شحن',
+      cardNumber: '',
+      targetPhone: customer.phone || '',
+      amount: numAmount,
+      previousBalance: currentBalance,
+      newBalance: newBalance,
+      status: 'completed',
+      date: new Date().toISOString(),
+      notes: notes || 'شحن رصيد العميل عبر لوحة التحكم',
+      receiptNumber: receiptNumber || trxId,
+      accountNumber: customer.accountNumber || '',
+      clientNumber: customer.accountNumber || ''
+    }).catch(e => console.warn('Could not append to history:', e));
 
     // 3. تحديث حالة المحرك المحاسبي المحلي
     customer.balance = newBalance;
@@ -1300,7 +1407,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       throw new Error(errData.error?.message || `فشل تحديث الرصيد في فايربيس (${patchRes.status})`);
     }
 
-    // 2. تسجيل العملية في فرع حركات العميل في فايربيس
+    // 2. تسجيل العملية في فرع حركات العميل في فايربيس وتحديث المستند الموحد history
     const trxId = `WTH-${Date.now()}`;
     const txUrl = `${this.baseUrl}/users/${uid}/transactions?key=${this.apiKey}`;
     await fetch(txUrl, {
@@ -1322,6 +1429,26 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
         }
       })
     }).catch(e => console.warn('Could not record tx in firestore:', e));
+
+    this.appendTransactionToHistory(uid, {
+      transactionId: trxId,
+      id: trxId,
+      transactionType: 'سحب رصيد إداري',
+      operationType: 'سحب من رصيد عميل',
+      network: destination === 'bank' ? 'بنكي' : 'كاش',
+      category: 'سحب',
+      cardNumber: '',
+      targetPhone: customer.phone || '',
+      amount: numAmount,
+      previousBalance: currentBalance,
+      newBalance: newBalance,
+      status: 'completed',
+      date: new Date().toISOString(),
+      notes: reason || 'سحب من رصيد العميل عبر لوحة التحكم',
+      receiptNumber: trxId,
+      accountNumber: customer.accountNumber || '',
+      clientNumber: customer.accountNumber || ''
+    }).catch(e => console.warn('Could not append to history:', e));
 
     // 3. تحديث حالة المحرك المحاسبي المحلي
     customer.balance = newBalance;
