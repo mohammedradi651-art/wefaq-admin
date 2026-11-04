@@ -1,0 +1,178 @@
+/**
+ * data.js - قاعدة البيانات والتهيئة الأولية لنظام القحوم للسداد الإلكتروني
+ * تصفير كافة الأرقام لبداية تشغيل حقيقية والاعتماد المباشر على API المزود
+ */
+
+const INITIAL_DATA_KEY = 'alqahoum_store_production_clean_v1';
+
+const DEFAULT_STATE = {
+  // 1. المستخدمون والصلاحيات
+  users: [
+    {
+      id: 'usr-1',
+      name: 'المدير العام (القحوم)',
+      phone: '771042329',
+      password: '771042329mn', // بيانات الدخول المعتمدة
+      role: 'super_admin',
+      roleTitle: 'مدير عام بصلاحيات كاملة',
+      status: 'active',
+      createdAt: '2026-01-01'
+    },
+    {
+      id: 'usr-2',
+      name: 'أحمد المحاسب المالي',
+      phone: '777000111',
+      password: '123456_demo',
+      role: 'accountant',
+      roleTitle: 'محاسب مالي',
+      status: 'active',
+      createdAt: '2026-02-15'
+    }
+  ],
+
+  // 2. الحسابات المالية الرئيسية (مصفّرة بالكامل لبدء حقيقي)
+  accounts: {
+    // الرصيد الخاص بمالك النظام
+    ownerPrivateBalance: 0.0,
+
+    // إجمالي الكاش الفعلي
+    cashBalance: 0.0,
+
+    // رصيد المزود (يُجلب مباشرة وحياً من API Star Mobile)
+    providerBalance: 0.0,
+
+    // تفاصيل وتكوين المزود
+    providerConfig: {
+      providerName: 'Star Mobile External Provider',
+      apiUrl: 'https://star26.vercel.app/api/external/v1',
+      apiKey: 'star_27cwiz9sw1ehc7t38svv9am',
+      connectionStatus: 'connected',
+      lastSync: new Date().toISOString(),
+      balanceCurrency: 'ريال يمني',
+      userName: '',
+      lastPingMs: 120
+    },
+
+    // الحسابات البنكية المضافة للنظام (يتم جلبها وإدارتها مباشرة عبر قاعدة بيانات فايربيس)
+    bankAccounts: []
+  },
+
+  // 3. العملاء (فارغ لبدء حقيقي)
+  customers: [],
+
+  // 4. دفتر الديون (فارغ لبدء حقيقي)
+  debts: [],
+
+  // 5. سجل العمليات المحاسبي (فارغ لبدء حقيقي)
+  transactions: [],
+
+  // 6. سجل التسويات المالية (فارغ)
+  settlements: [],
+
+  // 7. سجل النشاط والتدقيق الأمني
+  auditLogs: [
+    {
+      id: 'AUD-START-001',
+      user: 'المدير العام (القحوم)',
+      role: 'super_admin',
+      action: 'system_initialized',
+      actionTitle: 'بدء تشغيل النظام الفعلي الحي وتصفير الأرصدة',
+      ip: '127.0.0.1',
+      timestamp: new Date().toISOString(),
+      details: 'تم تصفير جميع الأرصدة التجريبية وربط رصيد المزود بالـ API الحي.'
+    }
+  ],
+
+  // 8. التنبيهات
+  alerts: [],
+
+  // 9. إعدادات النظام والتطبيق
+  settings: {
+    appName: 'القحوم للسداد الإلكتروني',
+    currency: 'ريال يمني',
+    currencySymbol: 'ر.ي',
+    theme: 'light',
+    allowNegativeBalances: false,
+    requireConfirmation: true,
+    autoAuditLog: true,
+    providerAutoSync: true,
+    providerSyncIntervalMinutes: 5
+  }
+};
+
+/**
+ * مدير تخزين البيانات
+ */
+class DataStore {
+  constructor() {
+    this.key = INITIAL_DATA_KEY;
+    this.init();
+  }
+
+  init() {
+    // تنظيف كل المفاتيح التجريبية السابقة فوراً لضمان عدم بقاء أي رقم قديم
+    const legacyKeys = [
+      'alqahoum_control_panel_store_v3',
+      'alqahoum_control_panel_store_v2',
+      'alqahoum_control_panel_store_v1',
+      'alqahoum_accounting_state',
+      'alqahoum_control_panel_store_clean_v1'
+    ];
+    legacyKeys.forEach(k => {
+      try { localStorage.removeItem(k); } catch(e) {}
+    });
+
+    // فرض التهيئة النظيفة لبدء حقيقي
+    if (localStorage.getItem('alqahoum_live_reset_marker') !== 'live_2026_clean') {
+      localStorage.setItem('alqahoum_live_reset_marker', 'live_2026_clean');
+      this.saveState(DEFAULT_STATE);
+      return;
+    }
+
+    if (!localStorage.getItem(this.key)) {
+      this.saveState(DEFAULT_STATE);
+    }
+  }
+
+  getState() {
+    try {
+      const serialized = localStorage.getItem(this.key);
+      if (!serialized) return JSON.parse(JSON.stringify(DEFAULT_STATE));
+      const parsed = JSON.parse(serialized);
+      // تنظيف الحسابات البنكية الوهمية القديمة تلقائياً
+      if (parsed?.accounts?.bankAccounts) {
+        parsed.accounts.bankAccounts = parsed.accounts.bankAccounts.filter(
+          b => !['bank-1', 'bank-2', 'bank-3'].includes(b.id)
+        );
+      }
+      // استبعاد حساب مالك التطبيق (771042329) من العملاء نهائياً لأنه حساب الرصيد الخاص
+      if (parsed?.customers) {
+        parsed.customers = parsed.customers.filter(
+          c => String(c.phone).trim() !== '771042329' && String(c.accountNumber).trim() !== '771042329'
+        );
+      }
+      return parsed;
+    } catch (e) {
+      console.error('Error reading localStorage, resetting to default state', e);
+      return JSON.parse(JSON.stringify(DEFAULT_STATE));
+    }
+  }
+
+  saveState(state) {
+    try {
+      localStorage.setItem(this.key, JSON.stringify(state));
+      return true;
+    } catch (e) {
+      console.error('Error saving state to localStorage', e);
+      return false;
+    }
+  }
+
+  resetToDefault() {
+    this.saveState(DEFAULT_STATE);
+    return this.getState();
+  }
+}
+
+// تصدير الكائن عالمياً
+window.dataStore = new DataStore();

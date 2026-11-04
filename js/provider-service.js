@@ -1,0 +1,205 @@
+/**
+ * provider-service.js - خدمة الربط مع مزود خدمات الشبكات (Star Mobile API)
+ * يدعم الاستعلام عن الرصيد، الشبكات، الفئات، والتحديث الآمن
+ */
+
+class ProviderService {
+  constructor(engine) {
+    this.engine = engine;
+    this.defaultBaseUrl = 'https://star26.vercel.app/api/external/v1';
+    this.defaultApiKey = 'star_27cwiz9sw1ehc7t38svv9am';
+  }
+
+  getConfig() {
+    const state = this.engine.getState();
+    return (
+      state.accounts.providerConfig || {
+        providerName: 'Star Mobile External Provider',
+        apiUrl: this.defaultBaseUrl,
+        apiKey: this.defaultApiKey,
+        connectionStatus: 'connected',
+        lastSync: new Date().toISOString(),
+        lastPingMs: 120
+      }
+    );
+  }
+
+  updateConfig(updates) {
+    const state = this.engine.getState();
+    state.accounts.providerConfig = {
+      ...this.getConfig(),
+      ...updates
+    };
+    this.engine.saveState(state);
+    return state.accounts.providerConfig;
+  }
+
+  /**
+   * استخراج الرابط الأساسي لواجهة البرمجة بدقة
+   */
+  getBaseApiUrl() {
+    const config = this.getConfig();
+    let url = (config.apiUrl || this.defaultBaseUrl).trim().replace(/\/+$/, '');
+    if (url.endsWith('/networks')) {
+      url = url.slice(0, -'/networks'.length);
+    }
+    if (url.endsWith('/balance')) {
+      url = url.slice(0, -'/balance'.length);
+    }
+    if (!url.includes('/api/external/v1')) {
+      url = `${url}/api/external/v1`;
+    }
+    return url;
+  }
+
+  /**
+   * إرسال طلب للمزود مع التحقق من الهيدرز ودعم GET و POST
+   */
+  async request(endpoint, options = {}) {
+    const config = this.getConfig();
+    let method = 'POST';
+    let body = undefined;
+
+    if (options && typeof options === 'object') {
+      if (options.method) {
+        method = options.method.toUpperCase();
+        body = options.body;
+      } else if (options.action || options.networkId || options.classId) {
+        method = 'POST';
+        body = options;
+      }
+    }
+
+    const baseApi = this.getBaseApiUrl();
+    let cleanEndpoint = endpoint.replace(/^\/+/, '');
+    if (cleanEndpoint.startsWith('api/external/v1/')) {
+      cleanEndpoint = cleanEndpoint.replace(/^api\/external\/v1\//, '');
+    }
+    const url = `${baseApi}/${cleanEndpoint}`;
+    const startTime = performance.now();
+
+    try {
+      const fetchHeaders = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.apiKey || this.defaultApiKey}`
+      };
+
+      const fetchOptions = {
+        method,
+        headers: fetchHeaders
+      };
+
+      if (method !== 'GET' && method !== 'HEAD' && body !== undefined) {
+        fetchOptions.body = JSON.stringify(body);
+      }
+
+      const response = await fetch(url, fetchOptions);
+      const ping = Math.round(performance.now() - startTime);
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok || (data && data.success === false)) {
+        const errorMsg = (data && data.message) || `تعذر الاتصال بالمزود (${response.status})`;
+        this.updateConfig({
+          connectionStatus: 'error',
+          lastPingMs: ping,
+          lastError: errorMsg
+        });
+        return {
+          success: false,
+          error: errorMsg,
+          status: response.status,
+          ping
+        };
+      }
+
+      this.updateConfig({
+        connectionStatus: 'connected',
+        lastSync: new Date().toISOString(),
+        lastPingMs: ping,
+        lastError: null
+      });
+
+      return {
+        success: true,
+        data: data ? data.data : null,
+        raw: data,
+        ping
+      };
+    } catch (err) {
+      const ping = Math.round(performance.now() - startTime);
+      this.updateConfig({
+        connectionStatus: 'disconnected',
+        lastPingMs: ping,
+        lastError: err.message
+      });
+      return {
+        success: false,
+        error: `خطأ اتصال: ${err.message}`,
+        ping
+      };
+    }
+  }
+
+  /**
+   * استعلام الرصيد الحالي لدى المزود
+   * المسار: GET /balance
+   * التوثيق: Authorization: Bearer star_27cwiz9sw1ehc7t38svv9am
+   * لا يحتاج Body
+   */
+  async queryBalance() {
+    const res = await this.request('balance', { method: 'GET' });
+    if (res.success && res.data && typeof res.data.balance !== 'undefined') {
+      const newBalance = Number(res.data.balance);
+      const currency = res.data.currency || 'YER';
+      const user = res.data.user || '';
+
+      const state = this.engine.getState();
+      state.accounts.providerBalance = newBalance;
+      if (!state.accounts.providerConfig) {
+        state.accounts.providerConfig = this.getConfig();
+      }
+      state.accounts.providerConfig.currency = currency;
+      state.accounts.providerConfig.userName = user;
+      state.accounts.providerConfig.lastBalanceSync = new Date().toISOString();
+      this.engine.saveState(state);
+
+      return {
+        success: true,
+        balance: newBalance,
+        currency,
+        user,
+        ping: res.ping
+      };
+    }
+
+    const state = this.engine.getState();
+    return {
+      success: false,
+      balance: state.accounts.providerBalance,
+      error: res.error || 'تعذر جلب الرصيد من المزود',
+      ping: res.ping
+    };
+  }
+
+  /**
+   * جلب قائمة الشبكات المتاحة من المزود (POST /networks)
+   */
+  async fetchNetworks() {
+    const res = await this.request('networks', { method: 'POST', body: { action: 'list_networks' } });
+    if (res.success && Array.isArray(res.data)) {
+      return res.data;
+    }
+    // بيانات احتياطية تطابق شبكات التطبيق الحقيقي
+    return [
+      { id: 'net-1', name: 'يمن موبايل - تسديد وباقات', location: 'صنعاء - عموم المحافظات', type: 'telecom' },
+      { id: 'net-2', name: 'يو (YOU) - فواتير وباقات', location: 'اليمن', type: 'telecom' },
+      { id: 'net-3', name: 'سبأفون - باقات فورجي وتعبئة', location: 'اليمن', type: 'telecom' },
+      { id: 'net-4', name: 'واي (Y) - باقات واتصالات', location: 'اليمن', type: 'telecom' },
+      { id: 'net-5', name: 'شبكة القحوم واي فاي', location: 'صنعاء - الحصبة', type: 'local_wifi' },
+      { id: 'net-6', name: 'يمن فورجي (Yemen 4G)', location: 'المؤسسة العامة للاتصالات', type: 'telecom' }
+    ];
+  }
+}
+
+// تصدير الكائن عالمياً
+window.providerService = new ProviderService(window.accountingEngine);
