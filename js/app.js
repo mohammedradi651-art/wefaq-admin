@@ -786,13 +786,13 @@ class AppController {
         </h3>
         <div style="display:flex; gap:8px;">
           <button class="btn-bank-action" style="color:var(--text-muted);" onclick="app.showCustomerDetails('${customer.id || targetUid}')" title="تحديث العمليات فورياً من فايربيس">
-            <i class="fa-solid fa-rotate"></i> تحديث فوري
+            <i class="fa-solid fa-rotate"></i> تحديث
           </button>
           <button class="btn-bank-action" style="color:var(--primary);" onclick="app.closeModal('customerDetailModal'); app.openRechargeForCustomer('${customer.id || targetUid}')">
             <i class="fa-solid fa-bolt"></i> شحن رصيد
           </button>
           <button class="btn-bank-action" style="color:#d97706;" onclick="app.closeModal('customerDetailModal'); app.openWithdrawForCustomer('${customer.id || targetUid}')">
-            <i class="fa-solid fa-hand-holding-dollar"></i> سحب رصيد
+            <i class="fa-solid fa-hand-holding-dollar"></i> سحب
           </button>
         </div>
       </div>
