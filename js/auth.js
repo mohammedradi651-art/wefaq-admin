@@ -46,7 +46,8 @@ class AuthManager {
     const state = this.engine.getState();
     const users = state.users || [];
 
-    const cleanPhone = String(phone || '').trim();
+    const toEng = window.toEnglishDigits || ((s) => s);
+    const cleanPhone = toEng(String(phone || '').trim());
     const cleanPass = String(password || '').trim();
 
     const user = users.find(
