@@ -2,7 +2,7 @@
  * accounting.js - محرك المحاسبة والقيود المالية المزدوجة لنظام القحوم
  * يضمن تطبيق المعايير المحاسبية الصارمة:
  * 1. العمليات الذرية (Atomic Transactions) والتراجع عند الخطأ (Rollback).
- * 2. منع الرصيد السالب في الكاش والبنوك والرصيد الخاص.
+ * 2. منع الرصيد السالب في الكاش والبنوك.
  * 3. قيد الطرفين (مصدر ووجهة) مع تسجيل الرصيد قبل وبعد بدقة.
  * 4. منع حذف العمليات واعتماد القيود العكسية (Reverse Transactions).
  * 5. مطابقة إجمالي أرصدة العملاء مع مجموع الحسابات الفردية.
@@ -22,22 +22,62 @@ class AccountingEngine {
   }
 
   /**
-   * توليد رقم تسلسلي فريد للعملية
+   * مزامنة مستند الملخص الموحد في فايربيس عند توفر الخدمة
+   */
+  syncSummaryIfAvailable() {
+    const state = this.getState();
+    state.accounts.useRemoteSummaryCustomers = false;
+    state.accounts.useRemoteSummaryBanks = false;
+    state.accounts.useRemoteTotalGeneral = false;
+    this.saveState(state);
+    if (window.firebaseService && typeof window.firebaseService.saveFinanceSummary === 'function') {
+      window.firebaseService.saveFinanceSummary().catch((e) => {
+        console.warn('Could not sync finance summary to Firebase:', e);
+      });
+    }
+  }
+
+  /**
+   * توليد رقم عملية عشوائي من 8 أرقام غير مكرر
+   */
+  generateRandomOpId() {
+    const used = new Set();
+    try {
+      const state = this.getState();
+      (state.transactions || []).forEach(t => {
+        if (t?.trxId) used.add(String(t.trxId));
+        if (t?.id) used.add(String(t.id));
+      });
+    } catch (_) {}
+    for (let i = 0; i < 30; i++) {
+      const num = String(Math.floor(10000000 + Math.random() * 90000000));
+      if (!used.has(num)) return num;
+    }
+    return String(Math.floor(10000000 + Math.random() * 90000000));
+  }
+
+  /**
+   * توليد رقم تسلسلي فريد للعملية بتوقيت اليمن
    */
   generateTrxId() {
-    const now = new Date();
-    const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
+    const dateStr = (window.yemenTime
+      ? window.yemenTime.getLocalIso().slice(0, 10)
+      : new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10)
+    ).replace(/-/g, '');
     const rand = Math.floor(1000 + Math.random() * 9000);
     return `TRX-${dateStr}-${rand}`;
   }
 
   /**
-   * الحصول على الوقت الحالي بصيغة مقروءة
+   * الحصول على الوقت الحالي بتوقيت اليمن بصيغة مقروءة
    */
   getCurrentTimestamp() {
-    const now = new Date();
+    if (window.yemenTime) {
+      return window.yemenTime.getTimestamp();
+    }
+    const y = new Date(Date.now() + 3 * 3600000);
     const pad = (n) => String(n).padStart(2, '0');
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    return `${y.getUTCFullYear()}-${pad(y.getUTCMonth() + 1)}-${pad(y.getUTCDate())} ${pad(y.getUTCHours())}:${pad(y.getUTCMinutes())}:${pad(y.getUTCSeconds())}`;
   }
 
   /**
@@ -77,29 +117,30 @@ class AccountingEngine {
     const state = this.getState();
     const cash = Number(state.accounts.cashBalance) || 0;
     const provider = Number(state.accounts.providerBalance) || 0;
-    const banks = (state.accounts.bankAccounts || []).reduce(
-      (sum, b) => sum + (Number(b.balance) || 0),
-      0
-    );
-    const totalGeneral = cash + provider + banks;
+    const bankList = state.accounts.bankAccounts || [];
+    const banks = state.accounts.useRemoteSummaryBanks
+      ? (Number(state.accounts.cachedBanksTotal) || 0)
+      : (bankList.length > 0
+          ? bankList.reduce((sum, b) => sum + (Number(b.balance) || 0), 0)
+          : (Number(state.accounts.cachedBanksTotal) || 0));
 
-    const customersTotal = (state.customers || []).reduce(
-      (sum, c) => sum + (Number(c.balance) || 0),
-      0
-    );
-    const totalDebts = (state.debts || []).reduce(
-      (sum, d) => sum + (Number(d.remainingAmount) || 0),
-      0
-    );
+    const totalGeneral = state.accounts.useRemoteTotalGeneral
+      ? (Number(state.accounts.cachedTotalGeneral) || (cash + provider + banks))
+      : (cash + provider + banks);
+
+    const customerList = state.customers || [];
+    const customersTotal = state.accounts.useRemoteSummaryCustomers
+      ? (Number(state.accounts.cachedCustomersTotal) || 0)
+      : (customerList.length > 0
+          ? customerList.reduce((sum, c) => sum + (Number(c.balance) || 0), 0)
+          : (Number(state.accounts.cachedCustomersTotal) || 0));
 
     return {
       cash,
       provider,
       banks,
       totalGeneral,
-      ownerPrivate: Number(state.accounts.ownerPrivateBalance) || 0,
-      customersTotal,
-      totalDebts
+      customersTotal
     };
   }
 
@@ -200,7 +241,7 @@ class AccountingEngine {
     customer.lastOperationAt = this.getCurrentTimestamp();
 
     // إنشاء القيد المحاسبي المزدوج
-    const trxId = this.generateTrxId();
+    const trxId = this.generateRandomOpId();
     const transaction = {
       trxId,
       type: 'customer_recharge',
@@ -235,18 +276,17 @@ class AccountingEngine {
     });
 
     this.saveState(state);
+    this.syncSummaryIfAvailable();
     return { success: true, trxId, transaction };
   }
 
   /**
    * ========================================================
    * عملية إيداع للمزود (Deposit to Provider)
-   * الوجهة: رصيد خاص أو أرصدة العملاء
    * مصدر المال: كاش أو حساب بنكي
    * ========================================================
    */
   depositToProvider({
-    targetFund, // 'private' or 'customers'
     source, // 'cash' or 'bank'
     bankId = null,
     amount,
@@ -260,49 +300,40 @@ class AccountingEngine {
     }
 
     const state = this.getState();
-    const isPrivate = targetFund === 'private';
     let sourceName = '';
     let sourceBefore = 0;
     let sourceAfter = 0;
     let targetBank = null;
 
-    if (isPrivate) {
-      // رصيد خاص بالمالك: لا يخصم أي شيء من الأرصدة العامة (الكاش أو البنوك)
-      sourceName = 'رأس مال خارجي (المالك)';
-      sourceBefore = 0;
-      sourceAfter = 0;
-    } else {
-      // أموال العملاء: يُخصم المبلغ من المصدر المالي العام المختار (كاش أو حساب بنكي)
-      if (source === 'cash') {
-        sourceName = 'الكاش';
-        sourceBefore = Number(state.accounts.cashBalance) || 0;
-        if (sourceBefore < amount && !state.settings.allowNegativeBalances) {
-          throw new Error(
-            `رصيد الكاش غير كافٍ لإتمام الإيداع. الرصيد الحالي: ${sourceBefore.toLocaleString()} ريال.`
-          );
-        }
-        sourceAfter = sourceBefore - amount;
-        state.accounts.cashBalance = sourceAfter;
-      } else if (source === 'bank') {
-        targetBank = state.accounts.bankAccounts.find((b) => b.id === bankId);
-        if (!targetBank) {
-          throw new Error('الحساب البنكي المحدد غير موجود.');
-        }
-        sourceName = targetBank.accountNumber ? `${targetBank.bankName} (${targetBank.accountNumber})` : targetBank.bankName;
-        sourceBefore = Number(targetBank.balance) || 0;
-        if (sourceBefore < amount && !state.settings.allowNegativeBalances) {
-          throw new Error(
-            `رصيد الحساب البنكي غير كافٍ لإتمام الإيداع. الرصيد الحالي: ${sourceBefore.toLocaleString()} ريال.`
-          );
-        }
-        sourceAfter = sourceBefore - amount;
-        targetBank.balance = sourceAfter;
-        if (window.firebaseService && typeof window.firebaseService.updateBankBalance === 'function') {
-          window.firebaseService.updateBankBalance(targetBank.id, sourceAfter);
-        }
-      } else {
-        throw new Error('يرجى تحديد مصدر التمويل (كاش أو بنك).');
+    if (source === 'cash') {
+      sourceName = 'الكاش';
+      sourceBefore = Number(state.accounts.cashBalance) || 0;
+      if (sourceBefore < amount && !state.settings.allowNegativeBalances) {
+        throw new Error(
+          `رصيد الكاش غير كافٍ لإتمام الإيداع. الرصيد الحالي: ${sourceBefore.toLocaleString()} ريال.`
+        );
       }
+      sourceAfter = sourceBefore - amount;
+      state.accounts.cashBalance = sourceAfter;
+    } else if (source === 'bank') {
+      targetBank = state.accounts.bankAccounts.find((b) => b.id === bankId);
+      if (!targetBank) {
+        throw new Error('الحساب البنكي المحدد غير موجود.');
+      }
+      sourceName = targetBank.accountNumber ? `${targetBank.bankName} (${targetBank.accountNumber})` : targetBank.bankName;
+      sourceBefore = Number(targetBank.balance) || 0;
+      if (sourceBefore < amount && !state.settings.allowNegativeBalances) {
+        throw new Error(
+          `رصيد الحساب البنكي غير كافٍ لإتمام الإيداع. الرصيد الحالي: ${sourceBefore.toLocaleString()} ريال.`
+        );
+      }
+      sourceAfter = sourceBefore - amount;
+      targetBank.balance = sourceAfter;
+      if (window.firebaseService && typeof window.firebaseService.updateBankBalance === 'function') {
+        window.firebaseService.updateBankBalance(targetBank.id, sourceAfter);
+      }
+    } else {
+      throw new Error('يرجى تحديد مصدر التمويل (كاش أو بنك).');
     }
 
     // زيادة رصيد المزود
@@ -315,21 +346,18 @@ class AccountingEngine {
     const transaction = {
       trxId,
       type: 'provider_deposit',
-      typeName: isPrivate ? 'إيداع للمزود (رصيد خاص)' : 'إيداع للمزود (أموال عملاء)',
+      typeName: 'إيداع للمزود',
       date: this.getCurrentTimestamp(),
       amount,
-      source: isPrivate ? 'owner_external' : (source === 'cash' ? 'cash' : 'bank'),
+      source: source === 'cash' ? 'cash' : 'bank',
       sourceName,
       bankId: targetBank ? targetBank.id : null,
       destination: 'provider',
-      destinationName: `رصيد المزود Star Mobile (${isPrivate ? 'الرصيد الخاص' : 'مجمع أموال العملاء'})`,
-      targetFund,
+      destinationName: 'رصيد المزود Star Mobile',
       executor,
       receiptNumber: receiptNumber || 'بدون إيصال',
       notes,
-      description: isPrivate 
-        ? `إيداع وتغذية رصيد المزود بمبلغ ${amount.toLocaleString()} ريال كرصيد خاص بالمالك مباشرة دون المساس بالأرصدة العامة`
-        : `إيداع للمزود بمبلغ ${amount.toLocaleString()} ريال خصماً من ${sourceName} وتوجيهه إلى مجمع أموال العملاء`,
+      description: `إيداع للمزود بمبلغ ${amount.toLocaleString()} ريال خصماً من ${sourceName}`,
       sourceBalanceBefore: sourceBefore,
       sourceBalanceAfter: sourceAfter,
       destBalanceBefore: provBefore,
@@ -343,340 +371,13 @@ class AccountingEngine {
     this.logAudit(state, {
       user: executor,
       action: 'provider_deposit',
-      actionTitle: `إيداع للمزود (${isPrivate ? 'خاص' : 'عملاء'})`,
+      actionTitle: 'إيداع للمزود',
       details: `إيداع للمزود بمبلغ ${amount.toLocaleString()} ريال من ${sourceName} (عملية ${trxId})`
     });
 
     this.saveState(state);
+    this.syncSummaryIfAvailable();
     return { success: true, trxId, transaction };
-  }
-
-  /**
-   * ========================================================
-   * تغذية الرصيد الخاص بالمالك (Deposit to Owner Private Balance)
-   * المصدر: تمويل شخصي خارجي، أو كاش، أو حساب بنكي
-   * الوجهة: الرصيد الخاص الصافي للمالك (يزداد)
-   * ========================================================
-   */
-  depositToOwnerPrivateBalance({
-    amount,
-    source = 'external', // 'external' (شخصي خارجي), 'cash', or 'bank'
-    bankId = null,
-    receiptNumber = '',
-    notes = '',
-    executor = 'المدير العام'
-  }) {
-    amount = Number(amount);
-    if (isNaN(amount) || amount <= 0) {
-      throw new Error('يرجى إدخال مبلغ تغذية صالح وأكبر من صفر.');
-    }
-
-    const state = this.getState();
-    const ownerBefore = Number(state.accounts.ownerPrivateBalance) || 0;
-    const ownerAfter = ownerBefore + amount;
-
-    let sourceName = 'تمويل شخصي خارجي';
-    let sourceBefore = 0;
-    let sourceAfter = 0;
-    let targetBank = null;
-
-    if (source === 'cash') {
-      sourceName = 'الكاش العام';
-      sourceBefore = Number(state.accounts.cashBalance) || 0;
-      if (sourceBefore < amount && !state.settings.allowNegativeBalances) {
-        throw new Error(
-          `رصيد الكاش (${sourceBefore.toLocaleString()} ريال) لا يكفي لتغذية الرصيد الخاص بمبلغ (${amount.toLocaleString()} ريال).`
-        );
-      }
-      sourceAfter = sourceBefore - amount;
-      state.accounts.cashBalance = sourceAfter;
-    } else if (source === 'bank') {
-      if (!bankId) throw new Error('يرجى اختيار الحساب البنكي المصدر.');
-      targetBank = (state.accounts.bankAccounts || []).find((b) => b.id === bankId);
-      if (!targetBank) throw new Error('الحساب البنكي المحدد غير موجود.');
-      sourceName = `${targetBank.bankName} (${targetBank.accountNumber})`;
-      sourceBefore = Number(targetBank.balance) || 0;
-      if (sourceBefore < amount && !state.settings.allowNegativeBalances) {
-        throw new Error(
-          `رصيد الحساب البنكي (${sourceBefore.toLocaleString()} ريال) لا يكفي لإتمام التغذية.`
-        );
-      }
-      sourceAfter = sourceBefore - amount;
-      targetBank.balance = sourceAfter;
-    }
-
-    state.accounts.ownerPrivateBalance = ownerAfter;
-
-    const trxId = this.generateTrxId();
-    const transaction = {
-      trxId,
-      type: 'owner_deposit',
-      typeName: 'تغذية الرصيد الخاص',
-      date: this.getCurrentTimestamp(),
-      amount,
-      source: source === 'external' ? 'owner_external' : source,
-      sourceName,
-      bankId: targetBank ? targetBank.id : null,
-      destination: 'owner_private',
-      destinationName: 'الرصيد الخاص بمالك النظام',
-      targetFund: 'private',
-      executor,
-      receiptNumber: receiptNumber || trxId,
-      notes: notes || 'تغذية الرصيد الخاص',
-      description: source === 'external'
-        ? `تغذية الرصيد الخاص بمالك النظام بمبلغ ${amount.toLocaleString()} ريال كرأس مال خارجي مباشر`
-        : `تغذية الرصيد الخاص بالمالك بمبلغ ${amount.toLocaleString()} ريال خصماً من ${sourceName}`,
-      sourceBalanceBefore: sourceBefore,
-      sourceBalanceAfter: sourceAfter,
-      destBalanceBefore: ownerBefore,
-      destBalanceAfter: ownerAfter,
-      status: 'completed'
-    };
-
-    if (!state.transactions) state.transactions = [];
-    state.transactions.unshift(transaction);
-
-    this.logAudit(state, {
-      user: executor,
-      action: 'owner_private_deposit',
-      actionTitle: `تغذية الرصيد الخاص بمبلغ ${amount.toLocaleString()} ريال`,
-      details: transaction.description
-    });
-
-    this.saveState(state);
-
-    return {
-      success: true,
-      trxId,
-      newBalance: ownerAfter,
-      previousBalance: ownerBefore,
-      amount
-    };
-  }
-
-  /**
-   * ========================================================
-   * إضافة دين جديد للعميل (Add Customer Debt)
-   * المصدر: الرصيد الخاص لمالك النظام (ينقص)
-   * الوجهة: دين العميل (يزداد في دفتر الديون المستقل)
-   * ========================================================
-   */
-  issueDebt({
-    customerId,
-    amount,
-    receiptNumber = '',
-    description = '',
-    notes = '',
-    executor = 'المدير العام'
-  }) {
-    amount = Number(amount);
-    if (isNaN(amount) || amount <= 0) {
-      throw new Error('مبلغ الدين غير صالح. يجب أن يكون أكبر من صفر.');
-    }
-
-    const state = this.getState();
-    const customer = state.customers.find((c) => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
-    if (!customer) {
-      throw new Error('العميل غير موجود.');
-    }
-
-    // التحقق من الرصيد الخاص بالمالك
-    const ownerBefore = Number(state.accounts.ownerPrivateBalance) || 0;
-    if (ownerBefore < amount && !state.settings.allowNegativeBalances) {
-      throw new Error(
-        `الرصيد الخاص لا يكفي لإصدار هذا الدين. رصيدك الخاص الحالي: ${ownerBefore.toLocaleString()} ريال.`
-      );
-    }
-
-    const ownerAfter = ownerBefore - amount;
-    state.accounts.ownerPrivateBalance = ownerAfter;
-
-    // تحديث دين العميل
-    const custDebtBefore = Number(customer.debt) || 0;
-    const custDebtAfter = custDebtBefore + amount;
-    customer.debt = custDebtAfter;
-
-    // إنشاء سجل في دفتر الديون المستقل
-    const debtId = `DEBT-${Date.now().toString().slice(-4)}`;
-    const newDebtEntry = {
-      id: debtId,
-      customerId: customer.id,
-      customerName: customer.name,
-      phone: customer.phone,
-      originalAmount: amount,
-      paidAmount: 0.0,
-      remainingAmount: amount,
-      status: 'pending',
-      createdAt: this.getCurrentTimestamp(),
-      lastPaymentAt: null,
-      receiptNumber: receiptNumber || 'سند دين',
-      description: description || 'دين مستحق من الرصيد الخاص',
-      notes,
-      paymentsHistory: []
-    };
-
-    if (!state.debts) state.debts = [];
-    state.debts.unshift(newDebtEntry);
-
-    // تسجيل العملية المحاسبية
-    const trxId = this.generateTrxId();
-    const transaction = {
-      trxId,
-      type: 'debt_issue',
-      typeName: 'إضافة دين من الرصيد الخاص',
-      date: this.getCurrentTimestamp(),
-      amount,
-      source: 'owner_private',
-      sourceName: 'الرصيد الخاص بمالك النظام',
-      destination: 'customer_debt',
-      destinationName: `دين العميل: ${customer.name}`,
-      customerId: customer.id,
-      debtId,
-      executor,
-      receiptNumber: receiptNumber || 'بدون إيصال',
-      notes,
-      description: `إصدار دين للعميل ${customer.name} بمبلغ ${amount.toLocaleString()} ريال خصماً من الرصيد الخاص`,
-      sourceBalanceBefore: ownerBefore,
-      sourceBalanceAfter: ownerAfter,
-      destBalanceBefore: custDebtBefore,
-      destBalanceAfter: custDebtAfter,
-      status: 'completed'
-    };
-
-    state.transactions.unshift(transaction);
-
-    // تدقيق أمني
-    this.logAudit(state, {
-      user: executor,
-      action: 'debt_issue',
-      actionTitle: 'إضافة دين لعميل',
-      details: `إضافة دين للعميل ${customer.name} بمبلغ ${amount.toLocaleString()} ريال (عملية ${trxId})`
-    });
-
-    this.saveState(state);
-    return { success: true, trxId, debtId, transaction };
-  }
-
-
-  /**
-   * ========================================================
-   * سداد دين العميل (Debt Repayment)
-   * ينقص الدين -> يزداد الكاش أو الحساب البنكي حيث تم تحصيل المبلغ
-   * ========================================================
-   */
-  repayDebt({
-    debtId,
-    amount,
-    paymentMethod, // 'cash' or 'bank'
-    bankId = null,
-    receiptNumber = '',
-    notes = '',
-    executor = 'المدير العام'
-  }) {
-    amount = Number(amount);
-    if (isNaN(amount) || amount <= 0) {
-      throw new Error('مبلغ السداد غير صالح.');
-    }
-
-    const state = this.getState();
-    const debt = (state.debts || []).find((d) => d.id === debtId);
-    if (!debt) {
-      throw new Error('سجل الدين المحدد غير موجود.');
-    }
-
-    if (amount > Number(debt.remainingAmount)) {
-      throw new Error(
-        `المبلغ المدخل (${amount.toLocaleString()}) أكبر من الدين المتبقي (${Number(debt.remainingAmount).toLocaleString()}).`
-      );
-    }
-
-    const customer = state.customers.find((c) => String(c.id) === String(debt.customerId) || String(c.uid) === String(debt.customerId));
-
-    let destName = '';
-    let destBefore = 0;
-    let destAfter = 0;
-    let targetBank = null;
-
-    // إضافة المبلغ المحصل إلى الكاش أو الحساب البنكي
-    if (paymentMethod === 'cash') {
-      destName = 'الكاش';
-      destBefore = Number(state.accounts.cashBalance) || 0;
-      destAfter = destBefore + amount;
-      state.accounts.cashBalance = destAfter;
-    } else if (paymentMethod === 'bank') {
-      targetBank = state.accounts.bankAccounts.find((b) => b.id === bankId);
-      if (!targetBank) {
-        throw new Error('الحساب البنكي المحدد غير موجود.');
-      }
-      destName = `${targetBank.bankName} (${targetBank.accountNumber})`;
-      destBefore = Number(targetBank.balance) || 0;
-      destAfter = destBefore + amount;
-      targetBank.balance = destAfter;
-    } else {
-      throw new Error('طريقة استلام المبلغ غير صالحة.');
-    }
-
-    // تحديث سجل الدين
-    const debtBefore = Number(debt.remainingAmount);
-    const debtAfter = debtBefore - amount;
-    debt.paidAmount = (Number(debt.paidAmount) || 0) + amount;
-    debt.remainingAmount = debtAfter;
-    debt.lastPaymentAt = this.getCurrentTimestamp();
-    debt.status = debtAfter <= 0 ? 'fully_paid' : 'partially_paid';
-
-    debt.paymentsHistory.push({
-      paymentId: `PAY-${Date.now().toString().slice(-4)}`,
-      date: this.getCurrentTimestamp(),
-      amount,
-      method: paymentMethod,
-      bankId: targetBank ? targetBank.id : null,
-      receiptNumber: receiptNumber || 'سداد',
-      receivedBy: executor
-    });
-
-    // تحديث إجمالي دين العميل
-    if (customer) {
-      customer.debt = Math.max(0, (Number(customer.debt) || 0) - amount);
-    }
-
-    // تسجيل العملية
-    const trxId = this.generateTrxId();
-    const transaction = {
-      trxId,
-      type: 'debt_repayment',
-      typeName: 'سداد دين عميل',
-      date: this.getCurrentTimestamp(),
-      amount,
-      source: 'customer_debt',
-      sourceName: `دين العميل: ${debt.customerName}`,
-      destination: paymentMethod === 'cash' ? 'cash' : 'bank',
-      destinationName: destName,
-      bankId: targetBank ? targetBank.id : null,
-      customerId: debt.customerId,
-      debtId: debt.id,
-      executor,
-      receiptNumber: receiptNumber || 'بدون إيصال',
-      notes,
-      description: `تحصيل سداد دين من العميل ${debt.customerName} بمبلغ ${amount.toLocaleString()} ريال وإيداعه في ${destName}`,
-      sourceBalanceBefore: debtBefore,
-      sourceBalanceAfter: debtAfter,
-      destBalanceBefore: destBefore,
-      destBalanceAfter: destAfter,
-      status: 'completed'
-    };
-
-    state.transactions.unshift(transaction);
-
-    // تدقيق أمني
-    this.logAudit(state, {
-      user: executor,
-      action: 'debt_repayment',
-      actionTitle: 'سداد دين عميل',
-      details: `سداد دين من العميل ${debt.customerName} بمبلغ ${amount.toLocaleString()} ريال (عملية ${trxId})`
-    });
-
-    this.saveState(state);
-    return { success: true, trxId, remainingDebt: debtAfter, transaction };
   }
 
   /**
@@ -752,6 +453,7 @@ class AccountingEngine {
     });
 
     this.saveState(state);
+    this.syncSummaryIfAvailable();
     return { success: true, bankId, bank: newBank };
   }
 
@@ -765,6 +467,9 @@ class AccountingEngine {
       throw new Error('الحساب البنكي غير موجود.');
     }
     const [deleted] = state.accounts.bankAccounts.splice(bankIndex, 1);
+    if (state.accounts.bankAccounts.length === 0) {
+      state.accounts.cachedBanksTotal = 0;
+    }
     this.logAudit(state, {
       user: 'المدير العام',
       action: 'bank_delete',
@@ -772,6 +477,7 @@ class AccountingEngine {
       details: `تم حذف حساب ${deleted.bankName} من النظام.`
     });
     this.saveState(state);
+    this.syncSummaryIfAvailable();
     return { success: true, deleted };
   }
 
@@ -795,12 +501,37 @@ class AccountingEngine {
   }
 
   /**
+   * مساعد داخلي لتوحيد التعامل مع الحسابات البنكية وحساب الكاش
+   */
+  _resolveBankOrCashAccount(state, accountId) {
+    if (String(accountId) === 'cash') {
+      return {
+        id: 'cash',
+        kind: 'cash',
+        name: 'الكاش (الصندوق النقدي)',
+        getBalance: () => Number(state.accounts.cashBalance) || 0,
+        setBalance: (val) => { state.accounts.cashBalance = val; }
+      };
+    }
+    const bank = (state.accounts.bankAccounts || []).find((b) => String(b.id) === String(accountId));
+    if (!bank) throw new Error('الحساب المحدد غير موجود.');
+    return {
+      id: bank.id,
+      kind: 'bank',
+      bank,
+      name: bank.bankName,
+      getBalance: () => Number(bank.balance) || 0,
+      setBalance: (val) => { bank.balance = val; }
+    };
+  }
+
+  /**
    * ========================================================
-   * إيداع/سحب بنكي مباشر
+   * إيداع/سحب بنكي أو كاش مباشر
    * ========================================================
    */
   bankOperation({
-    bankId,
+    bankId, // bank id or 'cash'
     type, // 'deposit' or 'withdraw'
     amount,
     receiptNumber = '',
@@ -813,15 +544,12 @@ class AccountingEngine {
     }
 
     const state = this.getState();
-    const bank = state.accounts.bankAccounts.find((b) => b.id === bankId);
-    if (!bank) throw new Error('الحساب البنكي غير موجود.');
-
-    const before = Number(bank.balance) || 0;
+    const acc = this._resolveBankOrCashAccount(state, bankId);
+    const before = acc.getBalance();
     let after = 0;
 
     if (type === 'deposit') {
       after = before + amount;
-      bank.balance = after;
     } else if (type === 'withdraw') {
       if (before < amount && !state.settings.allowNegativeBalances) {
         throw new Error(
@@ -829,46 +557,93 @@ class AccountingEngine {
         );
       }
       after = before - amount;
-      bank.balance = after;
     } else {
       throw new Error('نوع العملية البنكية غير صحيح.');
     }
 
-    const trxId = this.generateTrxId();
-    state.transactions.unshift({
-      trxId,
-      type: type === 'deposit' ? 'bank_deposit' : 'bank_withdraw',
-      typeName: type === 'deposit' ? 'إيداع في حساب بنكي' : 'سحب من حساب بنكي',
-      date: this.getCurrentTimestamp(),
-      amount,
-      source: type === 'deposit' ? 'external' : 'bank',
-      sourceName: type === 'deposit' ? 'إيداع خارجي' : `${bank.bankName}`,
-      destination: type === 'deposit' ? 'bank' : 'external',
-      destinationName: type === 'deposit' ? `${bank.bankName}` : 'سحب نقدي',
-      bankId,
-      executor,
-      receiptNumber: receiptNumber || 'سند عملية',
-      notes,
-      description: `${type === 'deposit' ? 'إيداع' : 'سحب'} في حساب ${bank.bankName} بمبلغ ${amount.toLocaleString()} ريال`,
-      sourceBalanceBefore: before,
-      sourceBalanceAfter: after,
-      destBalanceBefore: before,
-      destBalanceAfter: after,
-      status: 'completed'
-    });
+    acc.setBalance(after);
+
+    const isCash = acc.kind === 'cash';
 
     this.logAudit(state, {
       user: executor,
-      action: `bank_${type}`,
-      actionTitle: `${type === 'deposit' ? 'إيداع بنكي' : 'سحب بنكي'}`,
-      details: `${type === 'deposit' ? 'إيداع' : 'سحب'} ${amount.toLocaleString()} ريال في ${bank.bankName}`
+      action: `${isCash ? 'cash' : 'bank'}_${type}`,
+      actionTitle: isCash
+        ? (type === 'deposit' ? 'إيداع في الكاش' : 'سحب من الكاش')
+        : (type === 'deposit' ? 'إيداع بنكي' : 'سحب بنكي'),
+      details: `${type === 'deposit' ? 'إيداع' : 'سحب'} ${amount.toLocaleString()} ريال في ${acc.name}`
+    });
+
+    this.saveState(state);
+    if (!isCash && window.firebaseService && typeof window.firebaseService.updateBankBalance === 'function') {
+      window.firebaseService.updateBankBalance(acc.id, after);
+    }
+    this.syncSummaryIfAvailable();
+    return { success: true, newBalance: after };
+  }
+
+  /**
+   * ========================================================
+   * تحويل مباشر من حساب (بنك أو كاش) إلى حساب آخر (بنك أو كاش)
+   * ========================================================
+   */
+  transferBetweenAccounts({
+    fromAccountId,
+    toAccountId,
+    amount,
+    receiptNumber = '',
+    notes = '',
+    executor = 'المدير العام'
+  }) {
+    amount = Number(amount);
+    if (isNaN(amount) || amount <= 0) {
+      throw new Error('مبلغ التحويل غير صالح.');
+    }
+    if (!fromAccountId || !toAccountId) {
+      throw new Error('يرجى تحديد حساب المصدر وحساب الوجهة.');
+    }
+    if (String(fromAccountId) === String(toAccountId)) {
+      throw new Error('لا يمكن التحويل من الحساب إلى نفس الحساب.');
+    }
+
+    const state = this.getState();
+    const fromAcc = this._resolveBankOrCashAccount(state, fromAccountId);
+    const toAcc = this._resolveBankOrCashAccount(state, toAccountId);
+
+    const fromBefore = fromAcc.getBalance();
+    const toBefore = toAcc.getBalance();
+
+    if (fromBefore < amount && !state.settings.allowNegativeBalances) {
+      throw new Error(
+        `رصيد ${fromAcc.name} (${fromBefore.toLocaleString()} ريال) لا يكفي لتحويل مبلغ ${amount.toLocaleString()} ريال.`
+      );
+    }
+
+    const fromAfter = fromBefore - amount;
+    const toAfter = toBefore + amount;
+    fromAcc.setBalance(fromAfter);
+    toAcc.setBalance(toAfter);
+
+    this.logAudit(state, {
+      user: executor,
+      action: 'account_transfer',
+      actionTitle: 'تحويل بين الحسابات',
+      details: `تحويل ${amount.toLocaleString()} ريال من ${fromAcc.name} إلى ${toAcc.name}`
     });
 
     this.saveState(state);
     if (window.firebaseService && typeof window.firebaseService.updateBankBalance === 'function') {
-      window.firebaseService.updateBankBalance(bank.id, after);
+      if (fromAcc.kind === 'bank') window.firebaseService.updateBankBalance(fromAcc.id, fromAfter);
+      if (toAcc.kind === 'bank') window.firebaseService.updateBankBalance(toAcc.id, toAfter);
     }
-    return { success: true, trxId, newBalance: after };
+    this.syncSummaryIfAvailable();
+    return {
+      success: true,
+      fromName: fromAcc.name,
+      toName: toAcc.name,
+      fromAfter,
+      toAfter
+    };
   }
 
   /**
@@ -877,7 +652,7 @@ class AccountingEngine {
    * ========================================================
    */
   createSettlement({
-    accountType, // 'cash', 'provider', 'bank', 'owner_private'
+    accountType, // 'cash', 'provider', 'bank'
     accountId = null,
     expectedBalance,
     actualBalance,
@@ -902,14 +677,14 @@ class AccountingEngine {
     } else if (accountType === 'provider') {
       accountName = 'رصيد المزود';
       state.accounts.providerBalance = actualBalance;
-    } else if (accountType === 'owner_private') {
-      accountName = 'الرصيد الخاص بمالك النظام';
-      state.accounts.ownerPrivateBalance = actualBalance;
     } else if (accountType === 'bank') {
       const bank = state.accounts.bankAccounts.find((b) => b.id === accountId);
       if (!bank) throw new Error('الحساب البنكي غير موجود.');
       accountName = `${bank.bankName} (${bank.accountNumber})`;
       bank.balance = actualBalance;
+      if (window.firebaseService && typeof window.firebaseService.updateBankBalance === 'function') {
+        window.firebaseService.updateBankBalance(bank.id, actualBalance);
+      }
     } else {
       throw new Error('نوع الحساب للتسوية غير صالح.');
     }
@@ -963,6 +738,7 @@ class AccountingEngine {
     });
 
     this.saveState(state);
+    this.syncSummaryIfAvailable();
     return { success: true, settlementId, trxId, difference };
   }
 
@@ -1016,9 +792,6 @@ class AccountingEngine {
           bank.balance = (Number(bank.balance) || 0) + amount;
         }
       }
-    } else if (originalTrx.type === 'owner_private_deposit') {
-      // تغذية خاص: كان الرصيد الخاص زاد، فيعود للوضع السابق دون المساس بالأرصدة العامة
-      state.accounts.ownerPrivateBalance = Math.max(0, (Number(state.accounts.ownerPrivateBalance) || 0) - amount);
     } else {
       throw new Error('عكس هذا النوع من العمليات يحتاج تسوية محاسبية يدوية.');
     }
@@ -1058,6 +831,7 @@ class AccountingEngine {
     });
 
     this.saveState(state);
+    this.syncSummaryIfAvailable();
     return { success: true, newTrxId };
   }
 }

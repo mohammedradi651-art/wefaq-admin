@@ -9,14 +9,90 @@ class FirebaseService {
     this.projectId = 'al-qahoum';
     this.apiKey = 'AIzaSyDGni5MZHZTzmenWIL5qJQf-eJym86l6ec';
     this.baseUrl = `https://firestore.googleapis.com/v1/projects/${this.projectId}/databases/(default)/documents`;
-    this.ownerUid = 'M0ft83L9UoOQROAMmAKQZ1Vofc43';
-    this.ownerPhone = '771042329';
+    this._summaryLoaded = false;
+  }
+
+  _generateRandomOpId(extraIds = []) {
+    const used = new Set(Array.isArray(extraIds) ? extraIds.map(String) : []);
+    try {
+      const state = this.engine?.getState?.();
+      (state?.transactions || []).forEach(t => {
+        if (t?.trxId) used.add(String(t.trxId));
+        if (t?.id) used.add(String(t.id));
+      });
+    } catch (_) {}
+    for (let i = 0; i < 30; i++) {
+      const num = String(Math.floor(10000000 + Math.random() * 90000000));
+      if (!used.has(num)) return num;
+    }
+    return String(Math.floor(10000000 + Math.random() * 90000000));
+  }
+
+  _normalizeOpTypeName(typeName) {
+    const t = String(typeName || '').trim();
+    if (!t) return 'عملية';
+    if (t === 'سحب رصيد إداري') return 'سحب نقدي';
+    return t;
+  }
+
+  _parseYemenDate(dateInput) {
+    if (typeof window !== 'undefined' && window.yemenTime?.parseDate) {
+      return window.yemenTime.parseDate(dateInput);
+    }
+    if (!dateInput) return null;
+    if (dateInput instanceof Date) return isNaN(dateInput.getTime()) ? null : dateInput;
+    const s = String(dateInput).trim();
+    const naiveIso = s.match(/^(\d{4}-\d{2}-\d{2})[T\s]+(\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)$/);
+    if (naiveIso) {
+      const timePart = naiveIso[2].length === 5 ? `${naiveIso[2]}:00` : naiveIso[2];
+      const d = new Date(`${naiveIso[1]}T${timePart.replace(/(\.\d{3})\d+/, '$1')}+03:00`);
+      return isNaN(d.getTime()) ? null : d;
+    }
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  _yemenIso(dateInput = new Date()) {
+    if (typeof window !== 'undefined' && window.yemenTime?.getLocalIso) {
+      return window.yemenTime.getLocalIso(dateInput);
+    }
+    const d = this._parseYemenDate(dateInput) || new Date();
+    const y = new Date(d.getTime() + 3 * 3600000);
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const pad3 = (n) => String(n).padStart(3, '0');
+    return `${y.getUTCFullYear()}-${pad2(y.getUTCMonth() + 1)}-${pad2(y.getUTCDate())}T${pad2(y.getUTCHours())}:${pad2(y.getUTCMinutes())}:${pad2(y.getUTCSeconds())}.${pad3(y.getUTCMilliseconds())}`;
+  }
+
+  _formatYemenDate(dateInput, options) {
+    if (typeof window !== 'undefined' && window.yemenTime?.formatDateTime) {
+      return window.yemenTime.formatDateTime(dateInput, options);
+    }
+    const d = this._parseYemenDate(dateInput);
+    if (!d) return typeof dateInput === 'string' ? dateInput : '';
+    return d.toLocaleString('ar-YE', Object.assign({ timeZone: 'Asia/Aden' }, options || {}));
   }
 
   /**
-   * جلب بيانات العملاء الحقيقيين من كولكشن users
+   * جلب بيانات العملاء الحقيقيين من كولكشن users مع كاش محلي لمدة 5 دقائق لتقليل قراءات فايربيس
    */
-  async fetchCustomers() {
+  async fetchCustomers(forceRefresh = false) {
+    const CACHE_KEY = 'alqahoum_cached_customers_v2';
+    const CACHE_TIME_KEY = 'alqahoum_cached_customers_time_v2';
+    const CACHE_TTL_MS = 5 * 60 * 1000; // 5 دقائق كاش لتفادي تكرار القراءات
+
+    if (!forceRefresh) {
+      try {
+        const cachedTime = localStorage.getItem(CACHE_TIME_KEY);
+        const cachedData = localStorage.getItem(CACHE_KEY);
+        if (cachedTime && cachedData && (Date.now() - Number(cachedTime) < CACHE_TTL_MS)) {
+          const parsed = JSON.parse(cachedData);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed;
+          }
+        }
+      } catch (err) {}
+    }
+
     try {
       const url = `${this.baseUrl}/users?key=${this.apiKey}`;
       const response = await fetch(url);
@@ -36,23 +112,11 @@ class FirebaseService {
         const balance = Number(f.balance?.doubleValue ?? f.balance?.integerValue ?? 0);
         const email = f.email?.stringValue || '';
         const rawDate = f.createdAt?.timestampValue || doc.createTime;
-        const createdAt = rawDate ? new Date(rawDate).toISOString().split('T')[0] : '2026-01-01';
+        const createdAt = rawDate ? this._yemenIso(rawDate).split('T')[0] : '2026-01-01';
 
         const fcmToken = (f.fcmToken?.stringValue || '').trim();
-
-        // استبعاد حساب مالك التطبيق 771042329 نهائياً من قائمة العملاء وربط رصيده بالرصيد الخاص
-        if (phone === '771042329' || accountNumber === '771042329') {
-          this.ownerUid = uid;
-          this.ownerName = name;
-          const state = this.engine.getState();
-          state.accounts.ownerPrivateBalance = balance;
-          state.accounts.ownerUid = uid;
-          state.accounts.ownerName = name;
-          state.accounts.ownerPhone = phone;
-          state.accounts.ownerFcmToken = fcmToken;
-          this.engine.saveState(state);
-          return; // لا يحسب نهائياً مع العملاء
-        }
+        const rawStatus = (f.status?.stringValue || 'active').trim().toLowerCase();
+        const isSuspended = (f.isSuspended?.booleanValue === true) || rawStatus === 'suspended' || rawStatus === 'disabled';
 
         customers.push({
           id: uid,
@@ -63,18 +127,25 @@ class FirebaseService {
           accountNumber: accountNumber,
           fcmToken: fcmToken,
           balance: balance,
-          debt: 0.0,
-          totalDeposits: balance,
+          totalDeposits: 0.0,
           totalRecharge: 0.0,
           totalOperations: 0,
+          lastOperationName: '',
           lastOperationAt: '',
           createdAt: createdAt,
-          status: 'active',
+          status: isSuspended ? 'suspended' : 'active',
+          isSuspended: isSuspended,
           email: email,
           notes: `حساب مستخدم معتمد في التطبيق - رقم الحساب: ${accountNumber || phone}`
         });
       });
 
+      try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify(customers));
+        localStorage.setItem(CACHE_TIME_KEY, String(Date.now()));
+      } catch (err) {}
+
+      this._liveCustomersFetched = true;
       return customers;
     } catch (e) {
       console.error('Error fetching customers from Firebase:', e);
@@ -126,6 +197,7 @@ class FirebaseService {
 
   /**
    * إضافة عملية جديدة إلى مستند العمليات الموحد users/{uid}/transactions/history
+   * مع تخزينها بالصيغة المضغوطة لتوفير الحجم والسرعة الفائقة
    */
   async appendTransactionToHistory(uid, newRecord) {
     try {
@@ -137,8 +209,35 @@ class FirebaseService {
         const rawValues = json.fields?.list?.arrayValue?.values || [];
         list = rawValues.map(v => this._fromFirestoreValue(v)).filter(Boolean);
       }
+
+      // تحويل الحركة الجديدة للصيغة المضغوطة الخفيفة
+      const existingIds = list.map(item => item?.id || item?.transactionId).filter(Boolean);
+      const docId = String(newRecord.trxId || newRecord.id || newRecord.transactionId || this._generateRandomOpId(existingIds));
+      const typeName = this._normalizeOpTypeName(newRecord.typeName || newRecord.transactionType || 'عملية');
+      const amount = Number(newRecord.amount || 0);
+      const prevBal = Number(newRecord.sourceBalanceBefore !== undefined ? newRecord.sourceBalanceBefore : (newRecord.previousBalance || 0));
+      const newBal = Number(newRecord.sourceBalanceAfter !== undefined ? newRecord.sourceBalanceAfter : (newRecord.newBalance || 0));
+      const dateStr = newRecord.rawDate || newRecord.date || this._yemenIso();
+      const statusStr = newRecord.status || 'completed';
+
+      const compactEntry = {
+        id: docId,
+        t: typeName,
+        a: amount,
+        pb: prevBal,
+        nb: newBal,
+        d: dateStr,
+        s: statusStr
+      };
+      if (newRecord.network) compactEntry.net = newRecord.network;
+      if (newRecord.category) compactEntry.cat = newRecord.category;
+      if (newRecord.cardNumber) compactEntry.card = newRecord.cardNumber;
+      if (newRecord.targetPhone) compactEntry.ph = newRecord.targetPhone;
+      if (newRecord.notes) compactEntry.note = newRecord.notes;
+      if (newRecord.receiptNumber && newRecord.receiptNumber !== docId) compactEntry.rcpt = newRecord.receiptNumber;
+
       // إدراج الحركة الجديدة في أول المصفوفة (الأحدث)
-      list.unshift(newRecord);
+      list.unshift(compactEntry);
       if (list.length > 2000) {
         list = list.slice(0, 2000);
       }
@@ -146,6 +245,7 @@ class FirebaseService {
         fields: {
           totalCount: { integerValue: String(list.length) },
           lastUpdated: { timestampValue: new Date().toISOString() },
+          schema: { stringValue: 'compact_v1' },
           list: this._toFirestoreValue(list)
         }
       });
@@ -157,6 +257,61 @@ class FirebaseService {
     } catch (e) {
       console.warn('Failed to append transaction to history document:', e);
     }
+  }
+
+  _normalizeTxStatus(statusStr, readinessStr = '') {
+    const raw = String(statusStr || '').toLowerCase().trim();
+    const ready = String(readinessStr || '').trim();
+    if (raw === 'pending' || (!raw && ready.includes('انتظار'))) return 'pending';
+    if (raw === 'failed' || raw === 'error' || raw === 'fail') return 'failed';
+    if (raw === 'cancelled' || raw === 'canceled' || raw === 'rejected') return 'cancelled';
+    return 'completed';
+  }
+
+  _mapHistoryEntryToTx(item, uid, customerName, accNum) {
+    const docId = String(item.id || item.transactionId || item.transid || item.operationId || '');
+    const amount = Number(item.a !== undefined ? item.a : (item.amount || 0));
+    const prevBal = Number(item.pb !== undefined ? item.pb : (item.previousBalance || 0));
+    const newBal = Number(item.nb !== undefined ? item.nb : (item.newBalance || 0));
+    const typeName = this._normalizeOpTypeName(item.t || item.transactionType || item.operationType || 'عملية');
+    const dateStr = item.d || item.date || item.createdAt || '';
+    const statusKey = this._normalizeTxStatus(item.s || item.status, item.r || item.readiness);
+    const network = item.net || item.network || item.networkName || '';
+    const category = item.cat || item.category || item.className || '';
+    const cardNumber = item.card || item.cardNumber || '';
+    const targetPhone = item.ph || item.phone || item.targetPhone || item.targetNumber || '';
+    const notes = item.note || item.notes || '';
+    const rcpt = item.rcpt || item.receiptNumber || '';
+
+    const isCredit = item.type === 'deposit' || category === 'إيداع' || (newBal > prevBal) || typeName.includes('شحن') || typeName.includes('إيداع') || typeName.includes('تغذية');
+    const isDebit = !isCredit && ((prevBal > newBal) || typeName.includes('سحب') || typeName.includes('سداد') || typeName.includes('تسديد') || typeName.includes('شراء') || typeName.includes('تحويل إلى') || (amount < 0));
+
+    return {
+      trxId: docId,
+      id: docId,
+      type: isDebit ? 'customer_withdraw' : (isCredit ? 'customer_deposit' : 'customer_operation'),
+      typeName: typeName,
+      date: this._formatYemenDate(dateStr),
+      rawDate: dateStr,
+      amount: Math.abs(amount),
+      direction: isDebit ? 'debit' : 'credit',
+      source: 'customer',
+      sourceName: customerName || `العميل: ${accNum || uid}`,
+      customerId: uid,
+      accountNumber: accNum || '',
+      destination: 'service',
+      destinationName: notes || network || typeName,
+      receiptNumber: rcpt,
+      cardNumber: cardNumber,
+      network: network,
+      category: category,
+      targetPhone: targetPhone,
+      notes: notes,
+      description: `${typeName} ${notes ? `(${notes})` : ''} بمبلغ ${Math.abs(amount).toLocaleString()} ريال`,
+      sourceBalanceBefore: prevBal,
+      sourceBalanceAfter: newBal,
+      status: statusKey
+    };
   }
 
   /**
@@ -173,7 +328,7 @@ class FirebaseService {
       const accNum = accountNumber || customer?.accountNumber || '';
 
       // 1. جلب بيانات العميل الحية من users/{uid} للتأكد من رصيده المباشر
-      let liveCustomer = customer ? { ...customer } : { id: uid, uid: uid, name: 'عميل', balance: 0, debt: 0 };
+      let liveCustomer = customer ? { ...customer } : { id: uid, uid: uid, name: 'عميل', balance: 0 };
       try {
         const userUrl = `${this.baseUrl}/users/${uid}?key=${this.apiKey}`;
         const userRes = await fetch(userUrl);
@@ -184,7 +339,6 @@ class FirebaseService {
           liveCustomer.phone = uf.phone?.stringValue || uf.phoneNumber?.stringValue || liveCustomer.phone;
           liveCustomer.accountNumber = uf.accountNumber?.stringValue || uf.clientNumber?.stringValue || liveCustomer.accountNumber;
           liveCustomer.balance = Number(uf.balance?.doubleValue ?? uf.balance?.integerValue ?? uf.balance?.stringValue ?? liveCustomer.balance ?? 0);
-          liveCustomer.debt = Number(uf.debt?.doubleValue ?? uf.debt?.integerValue ?? uf.debt?.stringValue ?? liveCustomer.debt ?? 0);
           liveCustomer.status = uf.status?.stringValue || liveCustomer.status || 'active';
         }
       } catch (e) {
@@ -204,43 +358,10 @@ class FirebaseService {
           rawItems.forEach(itemVal => {
             const item = this._fromFirestoreValue(itemVal);
             if (!item) return;
-            const docId = item.id || item.transactionId || item.transid || '';
-            if (seenIds.has(docId)) return;
-            seenIds.add(docId);
-
-            const amount = Number(item.amount || 0);
-            const prevBal = Number(item.previousBalance || 0);
-            const newBal = Number(item.newBalance || 0);
-            const typeName = item.transactionType || item.operationType || 'عملية مستخدم';
-            const isDebit = (prevBal > newBal) || typeName.includes('سحب') || typeName.includes('سداد') || typeName.includes('تسديد') || typeName.includes('شراء') || typeName.includes('تحويل إلى') || (amount < 0);
-            const isCredit = (newBal > prevBal) || typeName.includes('شحن') || typeName.includes('إيداع') || typeName.includes('تغذية');
-
-            transactions.push({
-              trxId: item.transactionId || docId,
-              id: docId,
-              type: isDebit ? 'customer_withdraw' : (isCredit ? 'customer_deposit' : 'customer_operation'),
-              typeName: typeName,
-              date: item.date ? new Date(item.date).toLocaleString('ar-YE') : '',
-              rawDate: item.date,
-              amount: Math.abs(amount),
-              direction: isDebit ? 'debit' : 'credit',
-              source: 'customer',
-              sourceName: liveCustomer.name,
-              customerId: uid,
-              accountNumber: accNum || liveCustomer.accountNumber,
-              destination: 'service',
-              destinationName: item.notes || item.network || typeName,
-              receiptNumber: item.transactionId || item.cardNumber || item.targetPhone || docId,
-              cardNumber: item.cardNumber || '',
-              network: item.network || '',
-              category: item.category || '',
-              targetPhone: item.targetPhone || '',
-              notes: item.notes || '',
-              description: `${typeName} ${item.notes ? `(${item.notes})` : ''} بمبلغ ${Math.abs(amount).toLocaleString()} ريال`,
-              sourceBalanceBefore: prevBal,
-              sourceBalanceAfter: newBal,
-              status: item.status || 'completed'
-            });
+            const mapped = this._mapHistoryEntryToTx(item, uid, liveCustomer.name, accNum || liveCustomer.accountNumber);
+            if (!mapped.id || mapped.id === 'history' || seenIds.has(mapped.id)) return;
+            seenIds.add(mapped.id);
+            transactions.push(mapped);
           });
         }
       } catch (hErr) {
@@ -266,24 +387,26 @@ class FirebaseService {
               if (doc.name.endsWith('/transactions/history')) return;
               const f = doc.fields || {};
               const docId = doc.name.split('/').pop();
-              if (seenIds.has(docId)) return;
+              if (docId === 'history' || seenIds.has(docId)) return;
               seenIds.add(docId);
 
               const amount = Number(f.amount?.doubleValue ?? f.amount?.integerValue ?? f.amount?.stringValue ?? 0);
-              const typeName = f.transactionType?.stringValue || f.operationType?.stringValue || f.type?.stringValue || 'عملية مستخدم';
+              const typeName = this._normalizeOpTypeName(f.transactionType?.stringValue || f.operationType?.stringValue || f.type?.stringValue || 'عملية');
               const rawDate = f.transactionDate?.timestampValue || f.createdAt?.timestampValue || f.preparationDate?.timestampValue || doc.createTime;
-              const dateFormatted = rawDate ? new Date(rawDate).toLocaleString('ar-YE') : '';
+              const dateFormatted = rawDate ? this._formatYemenDate(rawDate) : '';
               const prevBal = Number(f.previousBalance?.doubleValue ?? f.previousBalance?.integerValue ?? f.previousBalance?.stringValue ?? 0);
               const newBal = Number(f.newBalance?.doubleValue ?? f.newBalance?.integerValue ?? f.newBalance?.stringValue ?? 0);
-              const receipt = f.transactionId?.stringValue || f.transid?.stringValue || f.operationId?.stringValue || f.receiptNumber?.stringValue || f.cardNumber?.stringValue || f.targetPhone?.stringValue || docId;
+              const statusKey = this._normalizeTxStatus(f.status?.stringValue, f.readiness?.stringValue);
+              const trxNumber = f.transactionId?.stringValue || f.transid?.stringValue || f.operationId?.stringValue || docId;
+              const targetPhone = f.targetPhone?.stringValue || f.recipientPhoneNumber?.stringValue || f.phone?.stringValue || '';
               const networkName = f.networkName?.stringValue || f.network?.stringValue || '';
-              const destName = f.notes?.stringValue || networkName || f.className?.stringValue || f.targetPhone?.stringValue || typeName;
+              const destName = f.notes?.stringValue || networkName || f.className?.stringValue || typeName;
 
-              const isDebit = (prevBal > newBal) || typeName.includes('سحب') || typeName.includes('سداد') || typeName.includes('تسديد') || typeName.includes('شراء') || typeName.includes('تحويل إلى') || (amount < 0);
               const isCredit = (newBal > prevBal) || typeName.includes('شحن') || typeName.includes('إيداع') || typeName.includes('تغذية');
+              const isDebit = !isCredit && ((prevBal > newBal) || typeName.includes('سحب') || typeName.includes('سداد') || typeName.includes('تسديد') || typeName.includes('شراء') || typeName.includes('تحويل إلى') || (amount < 0));
 
               transactions.push({
-                trxId: f.transactionId?.stringValue || f.transid?.stringValue || f.operationId?.stringValue || docId,
+                trxId: trxNumber,
                 id: docId,
                 type: isDebit ? 'customer_withdraw' : (isCredit ? 'customer_deposit' : 'customer_operation'),
                 typeName: typeName,
@@ -297,16 +420,16 @@ class FirebaseService {
                 accountNumber: accNum || liveCustomer.accountNumber,
                 destination: 'service',
                 destinationName: destName,
-                receiptNumber: receipt,
+                receiptNumber: f.receiptNumber?.stringValue || '',
                 cardNumber: f.cardNumber?.stringValue || '',
                 network: networkName,
                 category: f.category?.stringValue || f.itemType?.stringValue || '',
-                targetPhone: f.targetPhone?.stringValue || f.recipientPhoneNumber?.stringValue || '',
+                targetPhone: targetPhone,
                 notes: f.notes?.stringValue || '',
                 description: `${typeName} ${f.notes?.stringValue ? `(${f.notes.stringValue})` : ''} بمبلغ ${Math.abs(amount).toLocaleString()} ريال`,
                 sourceBalanceBefore: prevBal,
                 sourceBalanceAfter: newBal,
-                status: f.status?.stringValue || 'completed'
+                status: statusKey
               });
             });
 
@@ -317,20 +440,8 @@ class FirebaseService {
         }
       }
 
-      // 4. دمج العمليات المنفذة محلياً في لوحة التحكم للعميل (إن وجدت ولم تسجل بعد)
-      const localTrx = (state.transactions || []).filter(
-        t => String(t.customerId) === String(uid) || (accNum && String(t.accountNumber) === String(accNum))
-      );
-      localTrx.forEach(t => {
-        const idToCheck = t.trxId || t.id;
-        if (!seenIds.has(idToCheck) && !transactions.some(tx => tx.trxId === idToCheck || tx.id === idToCheck)) {
-          seenIds.add(idToCheck);
-          transactions.push(t);
-        }
-      });
-
-      // ترتيب الحركات من الأحدث للأقدم
-      transactions.sort((a, b) => new Date(b.rawDate || b.date || 0) - new Date(a.rawDate || a.date || 0));
+      // ترتيب الحركات من الأحدث للأقدم مباشرة من فايرستور بدون أي دمج من الكاش المحلي
+      transactions.sort((a, b) => (this._parseYemenDate(b.rawDate || b.date)?.getTime() || 0) - (this._parseYemenDate(a.rawDate || a.date)?.getTime() || 0));
 
       return {
         customer: liveCustomer,
@@ -339,6 +450,22 @@ class FirebaseService {
     } catch (e) {
       console.error('Error fetching live customer transactions:', e);
       return { customer: null, transactions: [] };
+    }
+  }
+
+  _accumulateCustomerStats(cust, { typeName, date, rawDate, amount, statusKey, isCredit }) {
+    if (!cust) return;
+    cust.totalOperations = (cust.totalOperations || 0) + 1;
+    if (statusKey === 'completed' && isCredit) {
+      const amt = Math.abs(Number(amount) || 0);
+      cust.totalDeposits = (cust.totalDeposits || 0) + amt;
+      cust.totalRecharge = (cust.totalRecharge || 0) + amt;
+    }
+    const ts = rawDate ? (this._parseYemenDate(rawDate)?.getTime() || 0) : 0;
+    if ((ts > (cust._lastOpTs || 0)) || (!cust.lastOperationName && ts === 0)) {
+      if (ts > 0) cust._lastOpTs = ts;
+      cust.lastOperationName = this._normalizeOpTypeName(typeName || 'عملية');
+      cust.lastOperationAt = date || '';
     }
   }
 
@@ -365,6 +492,12 @@ class FirebaseService {
       const results = await response.json();
       const userMap = {};
       customers.forEach(c => {
+        c.totalOperations = 0;
+        c.totalDeposits = 0;
+        c.totalRecharge = 0;
+        c._lastOpTs = 0;
+        c.lastOperationName = '';
+        c.lastOperationAt = '';
         if (c.uid) userMap[c.uid] = c;
         if (c.id) userMap[c.id] = c;
         if (c.accountNumber) userMap[c.accountNumber] = c;
@@ -383,61 +516,55 @@ class FirebaseService {
         const accNum = f.accountNumber?.stringValue || f.clientNumber?.stringValue || '';
         const cust = userMap[uid] || userMap[accNum];
 
-        const amount = Number(f.amount?.doubleValue ?? f.amount?.integerValue ?? f.amount?.stringValue ?? 0);
-        const typeName = f.transactionType?.stringValue || f.operationType?.stringValue || f.type?.stringValue || 'عملية مستخدم';
-        const rawDate = f.transactionDate?.timestampValue || f.createdAt?.timestampValue || f.preparationDate?.timestampValue || doc.createTime;
-        const dateFormatted = rawDate ? new Date(rawDate).toLocaleString('ar-YE') : '';
-        const prevBal = Number(f.previousBalance?.doubleValue ?? f.previousBalance?.integerValue ?? f.previousBalance?.stringValue ?? 0);
-        const newBal = Number(f.newBalance?.doubleValue ?? f.newBalance?.integerValue ?? f.newBalance?.stringValue ?? 0);
-        const receipt = f.transactionId?.stringValue || f.transid?.stringValue || f.operationId?.stringValue || f.receiptNumber?.stringValue || f.cardNumber?.stringValue || f.targetPhone?.stringValue || docId;
-
-        // إذا كانت العملية تخص حساب مالك التطبيق أو تغذية الرصيد الخاص
-        const isOwner = uid === this.ownerUid || f.transactionType?.stringValue === 'تغذية رصيد خاص' || (f.networkName?.stringValue && f.networkName.stringValue.includes('الرصيد الخاص'));
-        if (isOwner) {
-          const isDeposit = f.transactionType?.stringValue === 'تغذية رصيد خاص' || !f.transactionType?.stringValue?.includes('سحب');
-          transactions.push({
-            trxId: f.transactionId?.stringValue || f.transid?.stringValue || f.operationId?.stringValue || docId,
-            id: docId,
-            type: isDeposit ? 'owner_deposit' : 'owner_withdraw',
-            typeName: f.transactionType?.stringValue || 'تغذية الرصيد الخاص',
-            date: dateFormatted,
-            rawDate: rawDate,
-            amount: Math.abs(amount),
-            direction: isDeposit ? 'credit' : 'debit',
-            source: isDeposit ? 'owner_external' : 'owner_private',
-            sourceName: isDeposit ? 'تمويل شخصي خارجي' : 'الرصيد الخاص بمالك النظام',
-            destination: isDeposit ? 'owner_private' : 'owner_external',
-            destinationName: isDeposit ? 'الرصيد الخاص بمالك النظام' : 'سحب من الرصيد الخاص',
-            targetFund: 'private',
-            executor: 'المدير العام',
-            receiptNumber: receipt,
-            notes: f.notes?.stringValue || '',
-            description: f.notes?.stringValue || (isDeposit ? `تغذية الرصيد الخاص بمالك النظام بمبلغ ${Math.abs(amount).toLocaleString()} ريال` : `سحب من الرصيد الخاص بمبلغ ${Math.abs(amount).toLocaleString()} ريال`),
-            sourceBalanceBefore: prevBal,
-            sourceBalanceAfter: newBal,
-            destBalanceBefore: prevBal,
-            destBalanceAfter: newBal,
-            status: f.status?.stringValue || 'completed'
+        // مستند history هو حاوية العمليات وليس عملية بحد ذاتها: نستخرج العمليات من داخله
+        if (docId === 'history') {
+          const rawItems = f.list?.arrayValue?.values || [];
+          rawItems.forEach(itemVal => {
+            const entry = this._fromFirestoreValue(itemVal);
+            if (!entry) return;
+            const mapped = this._mapHistoryEntryToTx(entry, uid, cust ? `العميل: ${cust.name}` : `العميل: ${accNum || uid}`, accNum || cust?.accountNumber || '');
+            if (!mapped.id || mapped.id === 'history') return;
+            mapped.executor = cust ? cust.name : 'المستخدم عبر التطبيق';
+            this._accumulateCustomerStats(cust, {
+              typeName: mapped.typeName,
+              date: mapped.date,
+              rawDate: mapped.rawDate,
+              amount: mapped.amount,
+              statusKey: mapped.status,
+              isCredit: mapped.direction === 'credit' || mapped.type === 'customer_deposit'
+            });
+            transactions.push(mapped);
           });
           return;
         }
 
+        const amount = Number(f.amount?.doubleValue ?? f.amount?.integerValue ?? f.amount?.stringValue ?? 0);
+        const typeName = this._normalizeOpTypeName(f.transactionType?.stringValue || f.operationType?.stringValue || f.type?.stringValue || 'عملية');
+        const rawDate = f.transactionDate?.timestampValue || f.createdAt?.timestampValue || f.preparationDate?.timestampValue || doc.createTime;
+        const dateFormatted = rawDate ? this._formatYemenDate(rawDate) : '';
+        const prevBal = Number(f.previousBalance?.doubleValue ?? f.previousBalance?.integerValue ?? f.previousBalance?.stringValue ?? 0);
+        const newBal = Number(f.newBalance?.doubleValue ?? f.newBalance?.integerValue ?? f.newBalance?.stringValue ?? 0);
+        const statusKey = this._normalizeTxStatus(f.status?.stringValue, f.readiness?.stringValue);
+        const trxNumber = f.transactionId?.stringValue || f.transid?.stringValue || f.operationId?.stringValue || docId;
+        const targetPhone = f.targetPhone?.stringValue || f.recipientPhoneNumber?.stringValue || f.phone?.stringValue || '';
+
         const isDebit = (prevBal > newBal) || typeName.includes('سحب') || typeName.includes('سداد') || typeName.includes('تسديد') || typeName.includes('شراء') || typeName.includes('تحويل إلى') || (amount < 0);
         const isCredit = (newBal > prevBal) || typeName.includes('شحن') || typeName.includes('إيداع') || typeName.includes('تغذية');
 
-        if (cust) {
-          cust.totalOperations = (cust.totalOperations || 0) + 1;
-          cust.totalRecharge = (cust.totalRecharge || 0) + (isCredit ? Math.abs(amount) : 0);
-          if (!cust.lastOperationAt || new Date(rawDate) > new Date(cust.lastOperationAt)) {
-            cust.lastOperationAt = dateFormatted;
-          }
-        }
+        this._accumulateCustomerStats(cust, {
+          typeName,
+          date: dateFormatted,
+          rawDate,
+          amount,
+          statusKey,
+          isCredit
+        });
 
         const networkName = f.networkName?.stringValue || f.network?.stringValue || '';
-        const destName = f.notes?.stringValue || networkName || f.className?.stringValue || f.targetPhone?.stringValue || typeName;
+        const destName = f.notes?.stringValue || networkName || f.className?.stringValue || typeName;
 
         transactions.push({
-          trxId: f.transactionId?.stringValue || f.transid?.stringValue || f.operationId?.stringValue || docId,
+          trxId: trxNumber,
           id: docId,
           type: isDebit ? 'customer_withdraw' : (isCredit ? 'customer_deposit' : 'customer_operation'),
           typeName: typeName,
@@ -452,22 +579,36 @@ class FirebaseService {
           destination: 'service',
           destinationName: destName,
           executor: cust ? cust.name : 'المستخدم عبر التطبيق',
-          receiptNumber: receipt,
+          receiptNumber: f.receiptNumber?.stringValue || '',
+          targetPhone: targetPhone,
           notes: f.notes?.stringValue || '',
           description: `${typeName} ${f.notes?.stringValue ? `(${f.notes.stringValue})` : ''} بمبلغ ${Math.abs(amount).toLocaleString()} ريال`,
           sourceBalanceBefore: prevBal,
           sourceBalanceAfter: newBal,
-          status: f.status?.stringValue || 'completed'
+          status: statusKey
         });
       });
 
       // ترتيب العمليات من الأحدث للأقدم
-      transactions.sort((a, b) => new Date(b.rawDate || 0) - new Date(a.rawDate || 0));
+      transactions.sort((a, b) => (this._parseYemenDate(b.rawDate || b.date)?.getTime() || 0) - (this._parseYemenDate(a.rawDate || a.date)?.getTime() || 0));
       return transactions;
     } catch (e) {
       console.error('Error fetching user transactions from Firebase:', e);
       return [];
     }
+  }
+
+  /**
+   * جلب آخر العمليات المالية مباشرة من فايرستور بدون أي اعتماد على الكاش المحلي
+   */
+  async fetchLiveRecentTransactions(limit = 10) {
+    const state = this.engine.getState();
+    let customers = state.customers || [];
+    if (customers.length === 0) {
+      customers = await this.fetchCustomers(true);
+    }
+    const transactions = await this.fetchTransactions(customers);
+    return (transactions || []).slice(0, limit);
   }
 
   /**
@@ -553,6 +694,7 @@ class FirebaseService {
         const data = await response.json();
         const rawValues = data.fields?.banksList?.arrayValue?.values || [];
         if (rawValues.length > 0) {
+          this._liveBanksFetched = true;
           return rawValues.map(v => this._firestoreValueToBank(v));
         }
       }
@@ -572,7 +714,7 @@ class FirebaseService {
             const initialBalance = Number(f.initialBalance?.doubleValue ?? f.initialBalance?.integerValue ?? 0);
             const balance = Number(f.balance?.doubleValue ?? f.balance?.integerValue ?? initialBalance);
             const rawDate = f.createdAt?.stringValue || f.createdAt?.timestampValue || doc.createTime;
-            const createdAt = rawDate ? new Date(rawDate).toISOString().split('T')[0] : '2026-01-01';
+            const createdAt = rawDate ? this._yemenIso(rawDate).split('T')[0] : '2026-01-01';
 
             return {
               id,
@@ -649,13 +791,18 @@ class FirebaseService {
   async updateBankBalance(bankId, newBalance) {
     if (!bankId) return;
     try {
-      const currentBanks = this.engine.getState().accounts.bankAccounts || [];
+      const state = this.engine.getState();
+      let currentBanks = state.accounts.bankAccounts || [];
+      if (currentBanks.length === 0) {
+        currentBanks = await this.fetchBankAccounts();
+      }
       const updatedList = currentBanks.map(b => {
-        if (b.id === bankId) {
+        if (String(b.id) === String(bankId)) {
           return { ...b, balance: Number(newBalance) || 0 };
         }
         return b;
       });
+      state.accounts.bankAccounts = updatedList;
       await this._saveAllBanksToFirestore(updatedList);
     } catch (e) {
       console.warn('Error updating bank balance in Firebase all_banks:', e);
@@ -728,14 +875,19 @@ class FirebaseService {
       const rawValues = f.announcements?.arrayValue?.values || [];
       const announcements = rawValues.map(v => {
         const item = v.mapValue?.fields || {};
+        const createdRaw = item.createdAt?.stringValue || item.createdAt?.timestampValue || '';
+        const dateRaw = item.date?.stringValue || '';
+        const formattedDate = createdRaw
+          ? this._formatYemenDate(createdRaw)
+          : (this._parseYemenDate(dateRaw) ? this._formatYemenDate(dateRaw) : dateRaw);
         return {
           id: item.id?.stringValue || '',
           title: item.title?.stringValue || '',
           body: item.body?.stringValue || '',
-          date: item.date?.stringValue || '',
+          date: formattedDate || dateRaw,
           type: item.type?.stringValue || 'general',
           sender: item.sender?.stringValue || 'إدارة القحوم',
-          createdAt: item.createdAt?.stringValue || ''
+          createdAt: createdRaw
         };
       });
 
@@ -744,7 +896,7 @@ class FirebaseService {
           id: current.id || 'ann_latest',
           title: current.title,
           body: current.body,
-          date: current.updatedAt ? new Date(current.updatedAt).toLocaleString('ar-YE') : 'مؤخراً',
+          date: current.updatedAt ? this._formatYemenDate(current.updatedAt) : 'مؤخراً',
           type: current.type,
           sender: current.sender,
           createdAt: current.updatedAt
@@ -797,20 +949,22 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
   _cachedFcmTokenExpiry = 0;
 
   /**
-   * توليد توكن الوصول الآمن Google OAuth2 لسيرفرات FCM V1
+   * توليد توكن الوصول الآمن Google OAuth2 بالصلاحيات المطلوبة (FCM / Firestore / Authentication Admin)
    * يستخدم jsrsasign أو Web Crypto بحسب البيئة المتوفرة لضمان العمل في file:/// وسيرفرات الويب
    */
-  async getFcmV1AccessToken() {
+  async getGoogleAccessToken(scope = 'https://www.googleapis.com/auth/firebase.messaging') {
     const now = Math.floor(Date.now() / 1000);
-    if (this._cachedFcmAccessToken && now < (this._cachedFcmTokenExpiry - 300)) {
-      return this._cachedFcmAccessToken;
+    if (!this._cachedAccessTokens) this._cachedAccessTokens = {};
+    const cached = this._cachedAccessTokens[scope];
+    if (cached && now < (cached.expiry - 300)) {
+      return cached.token;
     }
 
     const cfg = this._fcmV1Config;
     const header = { alg: 'RS256', typ: 'JWT' };
     const claim = {
       iss: cfg.clientEmail,
-      scope: 'https://www.googleapis.com/auth/firebase.messaging',
+      scope: scope,
       aud: 'https://oauth2.googleapis.com/token',
       exp: now + 3600,
       iat: now
@@ -864,9 +1018,15 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     }
 
     const json = await res.json();
-    this._cachedFcmAccessToken = json.access_token;
-    this._cachedFcmTokenExpiry = now + (json.expires_in || 3600);
-    return this._cachedFcmAccessToken;
+    this._cachedAccessTokens[scope] = {
+      token: json.access_token,
+      expiry: now + (json.expires_in || 3600)
+    };
+    return json.access_token;
+  }
+
+  async getFcmV1AccessToken() {
+    return this.getGoogleAccessToken('https://www.googleapis.com/auth/firebase.messaging');
   }
 
   /**
@@ -946,14 +1106,9 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
 
     const { announcements } = await this.fetchBroadcastNotifications();
     const notifId = `ann_${Date.now()}`;
-    const nowIso = new Date().toISOString();
-    const dateFormatted = new Date().toLocaleString('ar-YE', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
+    const nowUtcIso = new Date().toISOString();
+    const nowYemenIso = this._yemenIso();
+    const dateFormatted = this._formatYemenDate(new Date());
 
     const newAnnouncement = {
       id: notifId,
@@ -962,7 +1117,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       date: dateFormatted,
       type: type || 'general',
       sender: 'إدارة القحوم',
-      createdAt: nowIso
+      createdAt: nowYemenIso
     };
 
     const updatedAnnouncements = [newAnnouncement, ...announcements.filter(a => a.id !== notifId)].slice(0, 40);
@@ -974,8 +1129,8 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
         body: { stringValue: cleanBody },
         sender: { stringValue: 'إدارة القحوم' },
         type: { stringValue: type || 'general' },
-        updatedAt: { timestampValue: nowIso },
-        createdAt: { timestampValue: nowIso },
+        updatedAt: { timestampValue: nowUtcIso },
+        createdAt: { timestampValue: nowUtcIso },
         announcements: {
           arrayValue: {
             values: updatedAnnouncements.map(a => ({
@@ -987,7 +1142,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
                   date: { stringValue: String(a.date || '') },
                   type: { stringValue: String(a.type || 'general') },
                   sender: { stringValue: String(a.sender || 'إدارة القحوم') },
-                  createdAt: { stringValue: String(a.createdAt || nowIso) }
+                  createdAt: { stringValue: String(a.createdAt || nowYemenIso) }
                 }
               }
             }))
@@ -1021,6 +1176,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     const latest = updated[0] || null;
 
     const nowIso = new Date().toISOString();
+    const nowYemenIso = this._yemenIso();
     const payload = {
       fields: {
         id: { stringValue: latest ? latest.id : '' },
@@ -1040,7 +1196,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
                   date: { stringValue: String(a.date || '') },
                   type: { stringValue: String(a.type || 'general') },
                   sender: { stringValue: String(a.sender || 'إدارة القحوم') },
-                  createdAt: { stringValue: String(a.createdAt || nowIso) }
+                  createdAt: { stringValue: String(a.createdAt || nowYemenIso) }
                 }
               }
             }))
@@ -1097,133 +1253,46 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
   /**
    * المزامنة الشاملة لبيانات العملاء والبنوك (العمليات تُجلب حية ومباشرة لكل عميل دون كاش)
    */
-  async syncAll() {
-    const customers = await this.fetchCustomers();
+  async syncAll(forceRefresh = false) {
+    // 1. جلب الملخص المالي الموحد أولاً حتى يتطابق رصيد الكاش المحفوظ في فايربيس
+    await this.fetchFinanceSummary().catch(() => null);
+
+    const customers = await this.fetchCustomers(forceRefresh);
     const banks = await this.fetchBankAccounts();
     const userTransactions = await this.fetchTransactions(customers);
 
     const state = this.engine.getState();
-    if (customers.length > 0) {
-      state.customers = customers;
-    }
+    state.customers = customers;
 
-    // الاحتفاظ بالعمليات الداخلية وحركات الرصيد الخاص ودمجها مع حركات المستخدمين
+    // الاحتفاظ بالعمليات المرتبطة بالعملاء والمزودين فقط (دون سندات البنوك/الكاش الوهمية)
     const existingTransactions = state.transactions || [];
     const internalSystemTrx = existingTransactions.filter(
-      t => t.source === 'owner_private' || t.destination === 'owner_private' || t.targetFund === 'private' || t.type === 'owner_deposit' || t.type === 'owner_withdraw' || t.type === 'bank_operation' || t.type === 'bank_deposit' || t.type === 'bank_withdraw' || t.type === 'settlement' || t.type === 'debt_created' || t.type === 'debt_repaid'
+      t => t.type === 'settlement' || t.type === 'customer_recharge' || t.type === 'provider_deposit'
     );
     state.transactions = [...userTransactions, ...internalSystemTrx];
 
     // مزامنة الحسابات البنكية من قاعدة البيانات
     state.accounts.bankAccounts = banks;
+    const totalCustomerBalance = customers.reduce((sum, c) => sum + (Number(c.balance) || 0), 0);
+    const totalBanksBalance = banks.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
+    state.accounts.cachedCustomersTotal = totalCustomerBalance;
+    state.accounts.cachedBanksTotal = totalBanksBalance;
+    state.accounts.useRemoteSummaryCustomers = false;
+    state.accounts.useRemoteSummaryBanks = false;
+    state.accounts.useRemoteTotalGeneral = false;
 
     this.engine.saveState(state);
+    await this.saveFinanceSummary({
+      customersTotal: totalCustomerBalance,
+      banksTotal: totalBanksBalance
+    }).catch(e => console.warn('Failed updating finance_summary on syncAll:', e));
+
     return {
       success: true,
       customersCount: customers.length,
       transactionsCount: userTransactions.length,
       banksCount: banks.length,
-      totalCustomerBalance: customers.reduce((sum, c) => sum + (Number(c.balance) || 0), 0)
-    };
-  }
-
-  /**
-   * تغذية الرصيد الخاص بمالك التطبيق (771042329) وتحديث حسابه مباشرة في فايربيس
-   */
-  async depositOwnerPrivateBalance({ amount, source = 'external', bankId = null, receiptNumber = '', notes = '', executor = 'المدير العام' }) {
-    const numAmount = Number(amount);
-    if (isNaN(numAmount) || numAmount <= 0) {
-      throw new Error('يرجى إدخال مبلغ تغذية صالح وأكبر من صفر.');
-    }
-
-    const state = this.engine.getState();
-    const currentBalance = Number(state.accounts.ownerPrivateBalance) || 0;
-    const newBalance = currentBalance + numAmount;
-    const ownerUid = this.ownerUid || state.accounts?.ownerUid || 'M0ft83L9UoOQROAMmAKQZ1Vofc43';
-
-    // 1. تحديث رصيد حساب المالك في فايربيس
-    const patchUrl = `${this.baseUrl}/users/${ownerUid}?updateMask.fieldPaths=balance&key=${this.apiKey}`;
-    const patchRes = await fetch(patchUrl, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: {
-          balance: { doubleValue: newBalance }
-        }
-      })
-    });
-
-    if (!patchRes.ok) {
-      const errText = await patchRes.text();
-      console.error('Failed to update owner balance in Firebase:', errText);
-      throw new Error(`تعذر تحديث رصيد المالك في فايربيس: HTTP ${patchRes.status}`);
-    }
-
-    const trxId = this.engine.generateTrxId();
-
-    // 2. تسجيل قيد العملية في كولكشن transactions الفرعي للمالك في فايربيس وتحديث مستند history الموحد
-    const txUrl = `${this.baseUrl}/users/${ownerUid}/transactions?key=${this.apiKey}`;
-    await fetch(txUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: {
-          transactionId: { stringValue: trxId },
-          amount: { doubleValue: numAmount },
-          transactionType: { stringValue: 'تغذية رصيد خاص' },
-          networkName: { stringValue: 'الرصيد الخاص - إدارة التطبيق' },
-          receiptNumber: { stringValue: receiptNumber || trxId },
-          notes: { stringValue: notes || 'تغذية الرصيد الخاص بمالك النظام' },
-          previousBalance: { doubleValue: currentBalance },
-          newBalance: { doubleValue: newBalance },
-          status: { stringValue: 'completed' },
-          transactionDate: { timestampValue: new Date().toISOString() }
-        }
-      })
-    }).catch(e => console.warn('Could not record owner tx in firestore:', e));
-
-    this.appendTransactionToHistory(ownerUid, {
-      transactionId: trxId,
-      id: trxId,
-      transactionType: 'تغذية رصيد خاص',
-      operationType: 'تغذية رصيد خاص',
-      network: 'الرصيد الخاص',
-      category: 'تمويل',
-      cardNumber: '',
-      targetPhone: '771042329',
-      amount: numAmount,
-      previousBalance: currentBalance,
-      newBalance: newBalance,
-      status: 'completed',
-      date: new Date().toISOString(),
-      notes: notes || 'تغذية الرصيد الخاص بمالك النظام',
-      receiptNumber: receiptNumber || trxId
-    }).catch(e => console.warn('Could not append owner tx to history:', e));
-
-    // 3. قيد العملية في المحرك المحاسبي المزدوج
-    const accRes = this.engine.depositToOwnerPrivateBalance({
-      amount: numAmount,
-      source,
-      bankId,
-      receiptNumber: receiptNumber || trxId,
-      notes: notes || 'تغذية الرصيد الخاص بمالك التطبيق (771042329)',
-      executor
-    });
-
-    // 4. إذا كان المصدر بنك، نحدث رصيد البنك في فايربيس
-    if (source === 'bank' && bankId) {
-      const updatedState = this.engine.getState();
-      const updatedBank = (updatedState.accounts.bankAccounts || []).find(b => b.id === bankId);
-      if (updatedBank) {
-        this.updateBankBalance(bankId, updatedBank.balance);
-      }
-    }
-
-    return {
-      success: true,
-      trxId: accRes.trxId || trxId,
-      newBalance,
-      ownerUid
+      totalCustomerBalance
     };
   }
 
@@ -1240,10 +1309,6 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     const customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
     if (!customer) {
       throw new Error('العميل غير موجود في النظام.');
-    }
-
-    if (customer.phone === '771042329' || customer.accountNumber === '771042329') {
-      throw new Error('هذا الحساب خاص بمالك التطبيق (الرصيد الخاص) وهو معتزل عن حسابات العملاء.');
     }
 
     const currentBalance = Number(customer.balance) || 0;
@@ -1267,30 +1332,11 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       throw new Error(errData.error?.message || `فشل تحديث الرصيد في فايربيس (${patchRes.status})`);
     }
 
-    // 2. تسجيل العملية في فرع حركات العميل في فايربيس وتحديث المستند الموحد history
-    const trxId = `DEP-${Date.now()}`;
-    const txUrl = `${this.baseUrl}/users/${uid}/transactions?key=${this.apiKey}`;
-    await fetch(txUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: {
-          userId: { stringValue: uid },
-          transactionId: { stringValue: trxId },
-          accountNumber: { stringValue: customer.accountNumber || '' },
-          clientNumber: { stringValue: customer.accountNumber || '' },
-          amount: { doubleValue: numAmount },
-          transactionType: { stringValue: 'تغذية رصيد (شحن)' },
-          notes: { stringValue: notes || 'شحن رصيد العميل عبر لوحة التحكم' },
-          previousBalance: { doubleValue: currentBalance },
-          newBalance: { doubleValue: newBalance },
-          status: { stringValue: 'completed' },
-          transactionDate: { timestampValue: new Date().toISOString() }
-        }
-      })
-    }).catch(e => console.warn('Could not record tx in firestore:', e));
-
-    this.appendTransactionToHistory(uid, {
+    // 2. تسجيل العملية حصرياً في مستند history الموحد
+    const trxId = this._generateRandomOpId();
+    const nowYemenIso = this._yemenIso();
+    const nowFormatted = this._formatYemenDate(new Date());
+    await this.appendTransactionToHistory(uid, {
       transactionId: trxId,
       id: trxId,
       transactionType: 'تغذية رصيد (شحن)',
@@ -1303,7 +1349,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       previousBalance: currentBalance,
       newBalance: newBalance,
       status: 'completed',
-      date: new Date().toISOString(),
+      date: nowYemenIso,
       notes: notes || 'شحن رصيد العميل عبر لوحة التحكم',
       receiptNumber: receiptNumber || trxId,
       accountNumber: customer.accountNumber || '',
@@ -1314,7 +1360,8 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     customer.balance = newBalance;
     customer.totalDeposits = (Number(customer.totalDeposits) || 0) + numAmount;
     customer.totalOperations = (customer.totalOperations || 0) + 1;
-    customer.lastOperationAt = new Date().toLocaleString('ar-YE');
+    customer.lastOperationName = 'تغذية رصيد (شحن)';
+    customer.lastOperationAt = nowFormatted;
 
     let sourceName = 'الكاش';
     if (paymentMethod === 'cash') {
@@ -1333,8 +1380,8 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       id: trxId,
       type: 'customer_deposit',
       typeName: 'شحن رصيد عميل',
-      date: new Date().toLocaleString('ar-YE'),
-      rawDate: new Date().toISOString(),
+      date: nowFormatted,
+      rawDate: nowYemenIso,
       amount: numAmount,
       source: paymentMethod === 'cash' ? 'cash' : 'bank',
       sourceName: sourceName,
@@ -1352,7 +1399,35 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     };
 
     state.transactions = [newTrx, ...(state.transactions || [])];
+    state.accounts.useRemoteSummaryCustomers = false;
+    state.accounts.useRemoteSummaryBanks = false;
+    state.accounts.useRemoteTotalGeneral = false;
     this.engine.saveState(state);
+
+    // 4. تحديث الرصيد في الكاش المحلي فوراً لتفادي جلب البيانات مرة أخرى من فايربيس
+    try {
+      const cached = localStorage.getItem('alqahoum_cached_customers_v2');
+      if (cached) {
+        const list = JSON.parse(cached);
+        const idx = list.findIndex(c => String(c.id) === String(uid) || String(c.uid) === String(uid));
+        if (idx !== -1) {
+          list[idx].balance = newBalance;
+          list[idx].totalDeposits = (Number(list[idx].totalDeposits) || 0) + numAmount;
+          localStorage.setItem('alqahoum_cached_customers_v2', JSON.stringify(list));
+        }
+      }
+    } catch (_) {}
+
+    // 5. تحديث المستند الموحد للملخص المالي في فايربيس
+    this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after deposit:', e));
+
+    // 5. إرسال إشعار قبول الإيداع لحساب العميل في التطبيق حصرياً
+    this.sendPersonalNotification(uid, {
+      title: 'قبول طلب الإيداع',
+      body: `تمت الموافقة على طلب الإيداع بمبلغ ${numAmount.toLocaleString()} ريال وإضافته بنجاح إلى رصيدك. رصيدك الجديد: ${newBalance.toLocaleString()} ريال.`,
+      type: 'deposit_approved',
+      data: { amount: numAmount, newBalance: newBalance, trxId: trxId }
+    }).catch(e => console.warn('Could not dispatch deposit notification to client:', e));
 
     return {
       success: true,
@@ -1361,6 +1436,73 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       amount: numAmount,
       trxId
     };
+  }
+
+  /**
+   * إرسال إشعار شخصي لحساب عميل محدد في users/{uid}/notifications/{uid}
+   */
+  async sendPersonalNotification(uid, { title, body, type = 'deposit_approved', data = {} }) {
+    if (!uid) return;
+    try {
+      const url = `${this.baseUrl}/users/${uid}/notifications/${uid}?key=${this.apiKey}`;
+      let list = [];
+      try {
+        const res = await fetch(url);
+        if (res.ok) {
+          const doc = await res.json();
+          const rawItems = doc.fields?.notifications?.arrayValue?.values || [];
+          rawItems.forEach(itemVal => {
+            const item = this._fromFirestoreValue(itemVal);
+            if (item) list.push(item);
+          });
+        }
+      } catch (_) {}
+
+      const notifId = `n_${Date.now()}`;
+      list.unshift({
+        id: notifId,
+        title: title.trim(),
+        body: body.trim(),
+        type: type,
+        isRead: false,
+        createdAt: this._yemenIso(),
+        data: data
+      });
+
+      if (list.length > 35) {
+        list = list.slice(0, 35);
+      }
+
+      const unreadCount = list.filter(n => !n.isRead).length;
+
+      await fetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            userId: { stringValue: uid },
+            notifications: this._toFirestoreValue(list),
+            unreadCount: { integerValue: String(unreadCount) },
+            updatedAt: { timestampValue: new Date().toISOString() }
+          }
+        })
+      });
+    } catch (e) {
+      console.warn('Failed to send personal notification from control panel:', e);
+    }
+  }
+
+  /**
+   * إرسال إشعار رفض طلب الإيداع للعميل مع توضيح سبب الرفض
+   */
+  async rejectCustomerDeposit(uid, { amount, reason }) {
+    if (!uid) return;
+    return this.sendPersonalNotification(uid, {
+      title: 'رفض طلب الإيداع',
+      body: `تم رفض طلب الإيداع بمبلغ ${Number(amount).toLocaleString()} ريال. سبب الرفض: ${reason || 'بيانات الحوالة غير مطابقة'}.`,
+      type: 'deposit_rejected',
+      data: { amount: Number(amount), reason: reason }
+    });
   }
 
   /**
@@ -1376,10 +1518,6 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     const customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
     if (!customer) {
       throw new Error('العميل غير موجود في النظام.');
-    }
-
-    if (customer.phone === '771042329' || customer.accountNumber === '771042329') {
-      throw new Error('هذا الحساب خاص بمالك التطبيق (الرصيد الخاص) وهو معتزل عن حسابات العملاء.');
     }
 
     const currentBalance = Number(customer.balance) || 0;
@@ -1407,34 +1545,15 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       throw new Error(errData.error?.message || `فشل تحديث الرصيد في فايربيس (${patchRes.status})`);
     }
 
-    // 2. تسجيل العملية في فرع حركات العميل في فايربيس وتحديث المستند الموحد history
-    const trxId = `WTH-${Date.now()}`;
-    const txUrl = `${this.baseUrl}/users/${uid}/transactions?key=${this.apiKey}`;
-    await fetch(txUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: {
-          userId: { stringValue: uid },
-          transactionId: { stringValue: trxId },
-          accountNumber: { stringValue: customer.accountNumber || '' },
-          clientNumber: { stringValue: customer.accountNumber || '' },
-          amount: { doubleValue: numAmount },
-          transactionType: { stringValue: 'سحب رصيد إداري' },
-          notes: { stringValue: reason || 'سحب من رصيد العميل عبر لوحة التحكم' },
-          previousBalance: { doubleValue: currentBalance },
-          newBalance: { doubleValue: newBalance },
-          status: { stringValue: 'completed' },
-          transactionDate: { timestampValue: new Date().toISOString() }
-        }
-      })
-    }).catch(e => console.warn('Could not record tx in firestore:', e));
-
-    this.appendTransactionToHistory(uid, {
+    // 2. تسجيل العملية حصرياً في مستند history الموحد
+    const trxId = this._generateRandomOpId();
+    const nowYemenIso = this._yemenIso();
+    const nowFormatted = this._formatYemenDate(new Date());
+    await this.appendTransactionToHistory(uid, {
       transactionId: trxId,
       id: trxId,
-      transactionType: 'سحب رصيد إداري',
-      operationType: 'سحب من رصيد عميل',
+      transactionType: 'سحب نقدي',
+      operationType: 'سحب نقدي',
       network: destination === 'bank' ? 'بنكي' : 'كاش',
       category: 'سحب',
       cardNumber: '',
@@ -1443,8 +1562,8 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       previousBalance: currentBalance,
       newBalance: newBalance,
       status: 'completed',
-      date: new Date().toISOString(),
-      notes: reason || 'سحب من رصيد العميل عبر لوحة التحكم',
+      date: nowYemenIso,
+      notes: reason || 'سحب نقدي عبر لوحة التحكم',
       receiptNumber: trxId,
       accountNumber: customer.accountNumber || '',
       clientNumber: customer.accountNumber || ''
@@ -1453,7 +1572,8 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     // 3. تحديث حالة المحرك المحاسبي المحلي
     customer.balance = newBalance;
     customer.totalOperations = (customer.totalOperations || 0) + 1;
-    customer.lastOperationAt = new Date().toLocaleString('ar-YE');
+    customer.lastOperationName = 'سحب نقدي';
+    customer.lastOperationAt = nowFormatted;
 
     // زيادة السيولة النقدية أو البنكية بناءً على وجهة السحب
     let destName = 'الكاش';
@@ -1475,9 +1595,9 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       trxId: trxId,
       id: trxId,
       type: 'customer_withdraw',
-      typeName: 'سحب من رصيد عميل',
-      date: new Date().toLocaleString('ar-YE'),
-      rawDate: new Date().toISOString(),
+      typeName: 'سحب نقدي',
+      date: nowFormatted,
+      rawDate: nowYemenIso,
       amount: numAmount,
       source: 'customer',
       sourceName: `العميل: ${customer.name}`,
@@ -1487,15 +1607,42 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       destinationName: destName,
       executor: executor,
       receiptNumber: trxId,
-      notes: reason || 'سحب إداري',
-      description: `سحب مبلغ ${numAmount.toLocaleString()} ريال من رصيد العميل ${customer.name} وإيداعه في ${destName}`,
+      notes: reason || 'سحب نقدي',
+      description: `سحب نقدي بمبلغ ${numAmount.toLocaleString()} ريال من رصيد العميل ${customer.name} وإيداعه في ${destName}`,
       sourceBalanceBefore: currentBalance,
       sourceBalanceAfter: newBalance,
       status: 'completed'
     };
 
     state.transactions = [newTrx, ...(state.transactions || [])];
+    state.accounts.useRemoteSummaryCustomers = false;
+    state.accounts.useRemoteSummaryBanks = false;
+    state.accounts.useRemoteTotalGeneral = false;
     this.engine.saveState(state);
+
+    // 4. تحديث الرصيد في الكاش المحلي فوراً لتفادي جلب البيانات مرة أخرى من فايربيس
+    try {
+      const cached = localStorage.getItem('alqahoum_cached_customers_v2');
+      if (cached) {
+        const list = JSON.parse(cached);
+        const idx = list.findIndex(c => String(c.id) === String(uid) || String(c.uid) === String(uid));
+        if (idx !== -1) {
+          list[idx].balance = newBalance;
+          localStorage.setItem('alqahoum_cached_customers_v2', JSON.stringify(list));
+        }
+      }
+    } catch (_) {}
+
+    // 5. تحديث المستند الموحد للملخص المالي في فايربيس
+    this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after withdraw:', e));
+
+    // 6. إرسال إشعار السحب النقدي لحساب العميل في التطبيق حصرياً
+    this.sendPersonalNotification(uid, {
+      title: 'سحب نقدي من الرصيد',
+      body: `تم سحب مبلغ ${numAmount.toLocaleString()} ريال نقداً من رصيدك. رصيدك الحالي: ${newBalance.toLocaleString()} ريال.`,
+      type: 'withdraw_completed',
+      data: { amount: numAmount, newBalance: newBalance, trxId: trxId }
+    }).catch(e => console.warn('Could not dispatch withdraw notification to client:', e));
 
     return {
       success: true,
@@ -1507,7 +1654,436 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
   }
 
   /**
-   * حذف عميل بالكامل مع كافة عملياته مباشرة من فايربيس
+   * إرسال إشعار شخصي لحساب عميل محدد في users/{uid}/notifications/{uid}
+   */
+  async sendPersonalNotification(uid, { title, body, type = 'deposit_approved', data = {} }) {
+    if (!uid) return;
+    try {
+      const url = `${this.baseUrl}/users/${uid}/notifications/${uid}?key=${this.apiKey}`;
+      let list = [];
+      try {
+        const res = await fetch(url);
+        if (res.ok) {
+          const doc = await res.json();
+          const rawItems = doc.fields?.notifications?.arrayValue?.values || [];
+          rawItems.forEach(itemVal => {
+            const item = this._fromFirestoreValue(itemVal);
+            if (item) list.push(item);
+          });
+        }
+      } catch (_) {}
+
+      const notifId = `n_${Date.now()}`;
+      list.unshift({
+        id: notifId,
+        title: title.trim(),
+        body: body.trim(),
+        type: type,
+        isRead: false,
+        createdAt: this._yemenIso(),
+        data: data
+      });
+
+      if (list.length > 35) {
+        list = list.slice(0, 35);
+      }
+
+      const unreadCount = list.filter(n => !n.isRead).length;
+
+      await fetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            userId: { stringValue: uid },
+            notifications: this._toFirestoreValue(list),
+            unreadCount: { integerValue: String(unreadCount) },
+            updatedAt: { timestampValue: new Date().toISOString() }
+          }
+        })
+      });
+    } catch (e) {
+      console.warn('Failed to send personal notification from control panel:', e);
+    }
+  }
+
+  /**
+   * إرسال إشعار رفض طلب الإيداع للعميل مع توضيح سبب الرفض
+   */
+  async rejectCustomerDeposit(uid, { amount, reason }) {
+    if (!uid) return;
+    return this.sendPersonalNotification(uid, {
+      title: 'رفض طلب الإيداع',
+      body: `تم رفض طلب الإيداع بمبلغ ${Number(amount).toLocaleString()} ريال. سبب الرفض: ${reason || 'بيانات الحوالة غير مطابقة'}.`,
+      type: 'deposit_rejected',
+      data: { amount: Number(amount), reason: reason }
+    });
+  }
+
+  /**
+   * حذف مستند فايرستور وجميع مجموعاته الفرعية ومستنداته المتداخلة بشكل كامل
+   */
+  async _deleteFirestoreDocumentRecursive(docName, adminToken) {
+    const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` };
+
+    // 1. اكتشاف وحذف جميع المجموعات الفرعية داخل المستند (مثل transactions, notifications, deposit_requests, support_chats, user_devices)
+    let colPageToken = '';
+    do {
+      const colBody = colPageToken ? { pageToken: colPageToken } : {};
+      const colRes = await fetch(`https://firestore.googleapis.com/v1/${docName}:listCollectionIds`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(colBody)
+      });
+      if (!colRes.ok) break;
+      const colData = await colRes.json().catch(() => ({}));
+      const collectionIds = colData.collectionIds || [];
+
+      for (const colId of collectionIds) {
+        let docPageToken = '';
+        do {
+          let listUrl = `https://firestore.googleapis.com/v1/${docName}/${encodeURIComponent(colId)}?pageSize=300`;
+          if (docPageToken) listUrl += `&pageToken=${encodeURIComponent(docPageToken)}`;
+          const listRes = await fetch(listUrl, { headers: { 'Authorization': `Bearer ${adminToken}` } });
+          if (!listRes.ok) break;
+          const listData = await listRes.json().catch(() => ({}));
+          for (const childDoc of (listData.documents || [])) {
+            await this._deleteFirestoreDocumentRecursive(childDoc.name, adminToken);
+          }
+          docPageToken = listData.nextPageToken || '';
+        } while (docPageToken);
+      }
+
+      colPageToken = colData.nextPageToken || '';
+    } while (colPageToken);
+
+    // 2. حذف المستند نفسه
+    const delRes = await fetch(`https://firestore.googleapis.com/v1/${docName}`, {
+      method: 'DELETE',
+      headers: { 'Authorization': `Bearer ${adminToken}` }
+    });
+    if (!delRes.ok && delRes.status !== 404) {
+      const errData = await delRes.json().catch(() => ({}));
+      throw new Error(errData.error?.message || `فشل حذف المستند من فايرستور (${delRes.status})`);
+    }
+  }
+
+  /**
+   * مساعد مشترك لاكتشاف كافة معرفات localId في Firebase Auth المرتبطة بعميل (UID أو بريد أو هاتف)
+   */
+  async _resolveAuthLocalIds(uid, customer = {}, adminToken) {
+    const cleanStr = (v) => String(v || '').trim();
+    const toDigits = (v) => (typeof window !== 'undefined' && typeof window.toEnglishDigits === 'function'
+      ? window.toEnglishDigits(cleanStr(v))
+      : cleanStr(v)).replace(/[^\d]/g, '');
+
+    const rawEmail = cleanStr(customer.email).toLowerCase();
+    const rawPhoneDigits = toDigits(customer.phone);
+    const localPhone = rawPhoneDigits.startsWith('967') && rawPhoneDigits.length > 9
+      ? rawPhoneDigits.slice(3)
+      : (rawPhoneDigits.startsWith('0') && rawPhoneDigits.length === 10 ? rawPhoneDigits.slice(1) : rawPhoneDigits);
+
+    const matchedIds = new Set();
+
+    // 1. التحقق بالـ UID مباشرة وبالبريد/الهاتف عبر accounts:lookup
+    const candidateEmails = [...new Set([
+      rawEmail,
+      localPhone ? `${localPhone}@alqahoum.com` : '',
+      rawPhoneDigits ? `${rawPhoneDigits}@alqahoum.com` : ''
+    ].filter(Boolean))];
+
+    const candidatePhones = [...new Set([
+      localPhone ? `+967${localPhone}` : '',
+      rawPhoneDigits ? `+${rawPhoneDigits}` : ''
+    ].filter(p => /^\+\d{8,15}$/.test(p)))];
+
+    const lookupPayloads = [];
+    if (cleanStr(uid)) lookupPayloads.push({ localId: [cleanStr(uid)] });
+    if (candidateEmails.length > 0) lookupPayloads.push({ email: candidateEmails });
+    if (candidatePhones.length > 0) lookupPayloads.push({ phoneNumber: candidatePhones });
+
+    for (const payload of lookupPayloads) {
+      const lookupRes = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${this.projectId}/accounts:lookup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` },
+        body: JSON.stringify(payload)
+      });
+      if (!lookupRes.ok) {
+        const errData = await lookupRes.json().catch(() => ({}));
+        throw new Error(errData.error?.message || `فشل البحث في Authentication (${lookupRes.status})`);
+      }
+      const lookupData = await lookupRes.json().catch(() => ({}));
+      for (const matched of (lookupData.users || [])) {
+        if (matched?.localId) matchedIds.add(cleanStr(matched.localId));
+      }
+    }
+
+    // 2. مسح احتياطي عبر accounts:query إذا لم يُعثر عليه بعد
+    if (matchedIds.size === 0) {
+      let offset = 0;
+      const limit = 500;
+      while (true) {
+        const queryRes = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${this.projectId}/accounts:query`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` },
+          body: JSON.stringify({ returnUserInfo: true, limit: String(limit), offset: String(offset) })
+        });
+        if (!queryRes.ok) break;
+        const queryData = await queryRes.json().catch(() => ({}));
+        const users = queryData.userInfo || [];
+        if (users.length === 0) break;
+
+        for (const u of users) {
+          const uEmail = cleanStr(u.email).toLowerCase();
+          const uEmailLocal = uEmail.split('@')[0] || '';
+          const uPhoneDigits = toDigits(u.phoneNumber);
+          const matchesUid = uid && cleanStr(u.localId) === cleanStr(uid);
+          const matchesEmail = rawEmail && uEmail === rawEmail;
+          const matchesPhone = localPhone.length >= 7 && (
+            uEmailLocal === localPhone ||
+            uPhoneDigits.endsWith(localPhone)
+          );
+          if (matchesUid || matchesEmail || matchesPhone) {
+            matchedIds.add(cleanStr(u.localId));
+          }
+        }
+
+        if (users.length < limit) break;
+        offset += users.length;
+      }
+    }
+
+    return Array.from(matchedIds);
+  }
+
+  /**
+   * حذف حساب المستخدم نهائياً من Firebase Authentication عبر Identity Toolkit Admin API
+   */
+  async deleteAuthUser(uid, customer = {}, adminToken) {
+    const deletedIds = new Set();
+    const deleteByLocalId = async (targetId) => {
+      const id = String(targetId || '').trim();
+      if (!id || deletedIds.has(id)) return false;
+      const res = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${this.projectId}/accounts:delete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` },
+        body: JSON.stringify({ localId: id })
+      });
+      if (res.ok) {
+        deletedIds.add(id);
+        return true;
+      }
+      const errData = await res.json().catch(() => ({}));
+      const msg = errData.error?.message || '';
+      if (msg === 'USER_NOT_FOUND') return false;
+      throw new Error(msg || `فشل حذف المستخدم من Authentication (${res.status})`);
+    };
+
+    const candidateIds = await this._resolveAuthLocalIds(uid, customer, adminToken);
+    if (uid && !candidateIds.includes(String(uid).trim())) {
+      candidateIds.unshift(String(uid).trim());
+    }
+    for (const id of candidateIds) {
+      await deleteByLocalId(id);
+    }
+
+    return {
+      deleted: deletedIds.size > 0,
+      notFound: deletedIds.size === 0,
+      deletedIds: Array.from(deletedIds)
+    };
+  }
+
+  /**
+   * التأكد من أن قواعد أمان فايرستور تمنع فوراً أي عملية كتابة/سداد/تحويل للمستخدم الموقوف دون الحاجة لتعديل تطبيق فلاتر
+   */
+  async ensureFirestoreSuspensionRules(adminToken) {
+    if (this._suspensionRulesVerified) return true;
+    const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` };
+    const releaseName = `projects/${this.projectId}/releases/cloud.firestore`;
+
+    try {
+      const relRes = await fetch(`https://firebaserules.googleapis.com/v1/${releaseName}`, { headers: { 'Authorization': `Bearer ${adminToken}` } });
+      if (relRes.ok) {
+        const relData = await relRes.json().catch(() => ({}));
+        if (relData.rulesetName) {
+          const rsRes = await fetch(`https://firebaserules.googleapis.com/v1/${relData.rulesetName}`, { headers: { 'Authorization': `Bearer ${adminToken}` } });
+          if (rsRes.ok) {
+            const rsData = await rsRes.json().catch(() => ({}));
+            const currentContent = rsData.source?.files?.[0]?.content || '';
+            if (currentContent.includes('isUserSuspended(') && currentContent.includes('rules_v2_read_all_suspend_write')) {
+              this._suspensionRulesVerified = true;
+              return true;
+            }
+          }
+        }
+      }
+
+      const desiredRules = [
+        "rules_version = '2';",
+        "// rules_v2_read_all_suspend_write",
+        "",
+        "service cloud.firestore {",
+        "  match /databases/{database}/documents {",
+        "    function isUserSuspended(uid) {",
+        "      return exists(/databases/$(database)/documents/users/$(uid))",
+        "        && (",
+        "          get(/databases/$(database)/documents/users/$(uid)).data.get('isSuspended', false) == true",
+        "          || get(/databases/$(database)/documents/users/$(uid)).data.get('status', 'active') == 'suspended'",
+        "        );",
+        "    }",
+        "",
+        "    match /{document=**} {",
+        "      allow read: if true;",
+        "    }",
+        "",
+        "    match /users/{userId} {",
+        "      allow create: if true;",
+        "      allow update, delete: if !isUserSuspended(userId);",
+        "",
+        "      match /{document=**} {",
+        "        allow write: if !isUserSuspended(userId);",
+        "      }",
+        "    }",
+        "",
+        "    match /{collection}/{docId} {",
+        "      allow write: if collection != 'users';",
+        "      match /{sub=**} {",
+        "        allow write: if collection != 'users';",
+        "      }",
+        "    }",
+        "  }",
+        "}"
+      ].join('\n');
+
+      const createRes = await fetch(`https://firebaserules.googleapis.com/v1/projects/${this.projectId}/rulesets`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          source: { files: [{ name: 'firestore.rules', content: desiredRules }] }
+        })
+      });
+      if (!createRes.ok) {
+        const err = await createRes.json().catch(() => ({}));
+        throw new Error(err.error?.message || `تعذر إنشاء قواعد فايرستور (${createRes.status})`);
+      }
+      const created = await createRes.json();
+
+      const patchRelRes = await fetch(`https://firebaserules.googleapis.com/v1/${releaseName}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          release: { name: releaseName, rulesetName: created.name },
+          updateMask: 'rulesetName'
+        })
+      });
+      if (!patchRelRes.ok) {
+        const err = await patchRelRes.json().catch(() => ({}));
+        throw new Error(err.error?.message || `تعذر نشر قواعد فايرستور (${patchRelRes.status})`);
+      }
+
+      this._suspensionRulesVerified = true;
+      return true;
+    } catch (e) {
+      console.warn('ensureFirestoreSuspensionRules warning:', e.message);
+      throw e;
+    }
+  }
+
+  /**
+   * توقيف أو تفعيل حساب عميل من تنفيذ أي عملية داخل التطبيق (Auth disableUser + حظر فوري في Firestore Rules)
+   */
+  async setCustomerSuspension(customerId, suspend = true) {
+    const state = this.engine.getState();
+    const customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
+    if (!customer) {
+      throw new Error('العميل غير موجود.');
+    }
+
+    const uid = customer.uid || customer.id || customerId;
+    const isSuspend = Boolean(suspend);
+    const adminToken = await this.getGoogleAccessToken('https://www.googleapis.com/auth/identitytoolkit https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase');
+
+    // 1. التأكد من تفعيل قواعد فايرستور التي تمنع الموقوف من أي عملية فوراً
+    if (isSuspend) {
+      await this.ensureFirestoreSuspensionRules(adminToken);
+    }
+
+    // 2. إيقاف أو تفعيل حساب Firebase Authentication (ومنع تجديد الجلسة عند التوقيف)
+    const authIds = await this._resolveAuthLocalIds(uid, customer, adminToken);
+    let authUpdated = 0;
+    const nowEpochSec = String(Math.floor(Date.now() / 1000));
+    for (const targetId of authIds) {
+      const payload = { localId: targetId, disableUser: isSuspend };
+      if (isSuspend) payload.validSince = nowEpochSec;
+      const updRes = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${this.projectId}/accounts:update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` },
+        body: JSON.stringify(payload)
+      });
+      if (!updRes.ok) {
+        const errData = await updRes.json().catch(() => ({}));
+        throw new Error(errData.error?.message || `فشل تحديث حالة Authentication (${updRes.status})`);
+      }
+      authUpdated++;
+    }
+
+    // 3. تحديث حالة العميل في مستند فايرستور بتوكن Admin (يتجاوز Security Rules لضمان التوقيف والتفعيل)
+    const patchUrl = `https://firestore.googleapis.com/v1/projects/${this.projectId}/databases/(default)/documents/users/${uid}?updateMask.fieldPaths=status&updateMask.fieldPaths=isSuspended&updateMask.fieldPaths=suspendedAt`;
+    const patchRes = await fetch(patchUrl, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        fields: {
+          status: { stringValue: isSuspend ? 'suspended' : 'active' },
+          isSuspended: { booleanValue: isSuspend },
+          suspendedAt: isSuspend ? { timestampValue: new Date().toISOString() } : { nullValue: null }
+        }
+      })
+    });
+    if (!patchRes.ok) {
+      const errData = await patchRes.json().catch(() => ({}));
+      throw new Error(errData.error?.message || `فشل تحديث حالة العميل في فايرستور (${patchRes.status})`);
+    }
+
+    // 4. تحديث الحالة المحلية والكاش
+    customer.status = isSuspend ? 'suspended' : 'active';
+    customer.isSuspended = isSuspend;
+
+    try {
+      const cached = localStorage.getItem('alqahoum_cached_customers_v2');
+      if (cached) {
+        const list = JSON.parse(cached).map(c => {
+          if (String(c.id) === String(uid) || String(c.uid) === String(uid)) {
+            return Object.assign({}, c, { status: customer.status, isSuspended: isSuspend });
+          }
+          return c;
+        });
+        localStorage.setItem('alqahoum_cached_customers_v2', JSON.stringify(list));
+      }
+    } catch (_) {}
+
+    this.engine.logAudit(state, {
+      user: 'المدير العام',
+      action: isSuspend ? 'customer_suspended' : 'customer_activated',
+      actionTitle: isSuspend ? `توقيف حساب العميل ${customer.name}` : `إعادة تفعيل حساب العميل ${customer.name}`,
+      details: isSuspend
+        ? `تم توقيف حساب ${customer.name} (رقم ${customer.accountNumber || '—'}) في فايرستور وتعطيل دخوله من Authentication.`
+        : `تم إعادة تفعيل حساب ${customer.name} (رقم ${customer.accountNumber || '—'}) في فايرستور وAuthentication.`
+    });
+
+    this.engine.saveState(state);
+
+    return {
+      success: true,
+      suspended: isSuspend,
+      customerName: customer.name,
+      authUpdated: authUpdated > 0
+    };
+  }
+
+  /**
+   * حذف عميل بالكامل: حسابه من Authentication أولاً، ثم مستنده وكافة مجموعاته الفرعية من فايرستور
    */
   async deleteCustomerCompletely(customerId) {
     const state = this.engine.getState();
@@ -1516,59 +2092,497 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       throw new Error('العميل غير موجود.');
     }
 
-    if (customer.phone === '771042329' || customer.accountNumber === '771042329') {
-      throw new Error('هذا الحساب خاص بمالك التطبيق (الرصيد الخاص) ولا يمكن سحبه كعميل.');
-    }
-
     const uid = customer.uid || customer.id || customerId;
+    const adminToken = await this.getGoogleAccessToken('https://www.googleapis.com/auth/identitytoolkit https://www.googleapis.com/auth/datastore');
 
-    // 1. جلب وحذف جميع وثائق العمليات الخاصة به من فايربيس (users/{uid}/transactions)
-    try {
-      const txUrl = `${this.baseUrl}/users/${uid}/transactions?pageSize=300&key=${this.apiKey}`;
-      const txRes = await fetch(txUrl).then(r => r.json()).catch(() => null);
-      if (txRes && txRes.documents && txRes.documents.length > 0) {
-        for (const doc of txRes.documents) {
-          const docUrl = `https://firestore.googleapis.com/v1/${doc.name}?key=${this.apiKey}`;
-          await fetch(docUrl, { method: 'DELETE' }).catch(e => console.warn('Err deleting tx:', e));
-        }
-      }
-    } catch (e) {
-      console.warn('Error deleting user sub-transactions:', e);
-    }
+    // 1. حذف المستخدم نهائياً من Firebase Authentication أولاً حتى لا ينحذف فايرستور وحده عند فشل Auth
+    const authRes = await this.deleteAuthUser(uid, customer, adminToken);
 
-    // 2. حذف وثيقة العميل نفسها من كولكشن users في فايربيس
-    const userUrl = `${this.baseUrl}/users/${uid}?key=${this.apiKey}`;
-    const delRes = await fetch(userUrl, { method: 'DELETE' });
-    if (!delRes.ok && delRes.status !== 404) {
-      const errData = await delRes.json().catch(() => ({}));
-      throw new Error(errData.error?.message || `فشل حذف العميل من فايربيس (${delRes.status})`);
-    }
+    // 2. حذف مستند العميل الكامل وجميع مجموعاته الفرعية من فايرستور
+    const userDocPath = `projects/${this.projectId}/databases/(default)/documents/users/${uid}`;
+    await this._deleteFirestoreDocumentRecursive(userDocPath, adminToken);
 
-    // 3. حذف العميل والعمليات والديون من الذاكرة المحلية
+    // 3. حذف العميل والعمليات من الذاكرة المحلية والكاش
     state.customers = (state.customers || []).filter(c => String(c.id) !== String(customerId) && String(c.uid) !== String(uid) && String(c.id) !== String(uid));
-    state.transactions = (state.transactions || []).filter(t => 
-      String(t.customerId) !== String(uid) && 
-      String(t.customerId) !== String(customerId) && 
+    if (state.customers.length === 0) {
+      state.accounts.cachedCustomersTotal = 0;
+    }
+    state.transactions = (state.transactions || []).filter(t =>
+      String(t.customerId) !== String(uid) &&
+      String(t.customerId) !== String(customerId) &&
       (!customer.accountNumber || String(t.accountNumber) !== String(customer.accountNumber))
     );
-    if (state.debts) {
-      state.debts = state.debts.filter(d => String(d.customerId) !== String(uid) && String(d.customerId) !== String(customerId));
-    }
+
+    try {
+      const cached = localStorage.getItem('alqahoum_cached_customers_v2');
+      if (cached) {
+        const list = JSON.parse(cached).filter(c => String(c.id) !== String(customerId) && String(c.uid) !== String(uid));
+        localStorage.setItem('alqahoum_cached_customers_v2', JSON.stringify(list));
+      }
+    } catch (_) {}
+
+    state.accounts.useRemoteSummaryCustomers = false;
+    state.accounts.useRemoteTotalGeneral = false;
 
     // تسجيل حركة تدقيق أمني
     this.engine.logAudit(state, {
       user: 'المدير العام',
       action: 'customer_deleted',
-      actionTitle: `حذف العميل ${customer.name} وعملياته نهائياً`,
-      details: `تم حذف حساب العميل ${customer.name} (رقم ${customer.accountNumber}) وكافة عملياته نهائياً من قاعدة بيانات فايربيس.`
+      actionTitle: `حذف العميل ${customer.name} نهائياً`,
+      details: `تم حذف مستند العميل ${customer.name} (رقم ${customer.accountNumber}) وكافة مجموعاته الفرعية من فايرستور، وحذف حسابه من Authentication.`
     });
 
     this.engine.saveState(state);
+    await this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after delete:', e));
 
     return {
       success: true,
-      deletedCustomer: customer.name
+      deletedCustomer: customer.name,
+      authDeleted: !!authRes?.deleted
     };
+  }
+
+  /**
+   * جلب إعدادات التطبيق والنسب وتحديث التطبيق من المستند الموحد Lineage/app_config
+   */
+  async fetchAppConfig() {
+    try {
+      const url = `${this.baseUrl}/Lineage/app_config?key=${this.apiKey}`;
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`تعذر جلب إعدادات التطبيق من فايربيس (كود ${res.status})`);
+      }
+      const data = await res.json();
+      const fields = data.fields || {};
+      const config = {};
+      for (const k of Object.keys(fields)) {
+        config[k] = this._fromFirestoreValue(fields[k]);
+      }
+      return config;
+    } catch (e) {
+      console.error('Error fetching app_config from Firebase:', e);
+      throw e;
+    }
+  }
+
+  /**
+   * حفظ إعدادات التطبيق والنسب وتحديث التطبيق مباشرة في Lineage/app_config
+   */
+  async saveAppConfig(config) {
+    try {
+      const url = `${this.baseUrl}/Lineage/app_config?key=${this.apiKey}`;
+      const fields = {};
+      for (const k of Object.keys(config)) {
+        fields[k] = this._toFirestoreValue(config[k]);
+      }
+      const res = await fetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields })
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`فشل الحفظ في فايربيس (${res.status}): ${text}`);
+      }
+      return true;
+    } catch (e) {
+      console.error('Error saving app_config to Firebase:', e);
+      throw e;
+    }
+  }
+
+  /**
+   * جلب الملخص المالي الموحد من مستند واحد فقط: finance_summary/summary
+   * لتقليل قراءات فايربيس (قراءة واحدة فقط تشمل رصيد الكاش وإجمالي العملاء وإجمالي الأرصدة)
+   */
+  async fetchFinanceSummary() {
+    try {
+      const url = `${this.baseUrl}/finance_summary/summary?key=${this.apiKey}`;
+      const res = await fetch(url);
+      if (res.status === 404) {
+        return { exists: false };
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP Error ${res.status}`);
+      }
+      const data = await res.json();
+      const f = data.fields || {};
+      const cashBalance = Number(this._fromFirestoreValue(f.cashBalance) ?? 0) || 0;
+      const customersTotal = Number(this._fromFirestoreValue(f.customersTotal) ?? 0) || 0;
+      const totalGeneral = Number(this._fromFirestoreValue(f.totalGeneral) ?? 0) || 0;
+      const providerBalance = Number(this._fromFirestoreValue(f.providerBalance) ?? 0) || 0;
+      const banksTotal = Number(this._fromFirestoreValue(f.banksTotal) ?? 0) || 0;
+      const updatedAt = this._fromFirestoreValue(f.updatedAt) || '';
+
+      const state = this.engine.getState();
+      state.accounts.cashBalance = cashBalance;
+      if (!this._liveCustomersFetched) {
+        state.accounts.cachedCustomersTotal = customersTotal;
+        state.accounts.useRemoteSummaryCustomers = true;
+      }
+      if (!this._liveBanksFetched) {
+        state.accounts.cachedBanksTotal = banksTotal;
+        state.accounts.useRemoteSummaryBanks = true;
+      }
+      if (!this._liveCustomersFetched || !this._liveBanksFetched) {
+        state.accounts.cachedTotalGeneral = totalGeneral;
+        state.accounts.useRemoteTotalGeneral = true;
+      }
+      if (!(Number(state.accounts.providerBalance) > 0) && providerBalance > 0) {
+        state.accounts.providerBalance = providerBalance;
+      }
+      this.engine.saveState(state);
+      this._summaryLoaded = true;
+
+      return {
+        exists: true,
+        cashBalance,
+        customersTotal,
+        totalGeneral,
+        providerBalance,
+        banksTotal,
+        updatedAt
+      };
+    } catch (e) {
+      console.warn('Error fetching finance_summary/summary from Firebase:', e);
+      return { exists: false, error: e.message };
+    }
+  }
+
+  /**
+   * حفظ/تحديث الملخص المالي الموحد في مستند واحد فقط: finance_summary/summary
+   */
+  async saveFinanceSummary(overrides = {}) {
+    try {
+      const state = this.engine.getState();
+      const summary = this.engine.getGeneralBalancesSummary();
+
+      const cashBalance = overrides.cashBalance !== undefined ? Number(overrides.cashBalance) || 0 : summary.cash;
+      const customersTotal = overrides.customersTotal !== undefined ? Number(overrides.customersTotal) || 0 : summary.customersTotal;
+      const providerBalance = overrides.providerBalance !== undefined ? Number(overrides.providerBalance) || 0 : summary.provider;
+      const banksTotal = overrides.banksTotal !== undefined ? Number(overrides.banksTotal) || 0 : summary.banks;
+      const totalGeneral = cashBalance + providerBalance + banksTotal;
+      const updatedAt = new Date().toISOString();
+
+      state.accounts.cashBalance = cashBalance;
+      state.accounts.cachedCustomersTotal = customersTotal;
+      state.accounts.cachedBanksTotal = banksTotal;
+      state.accounts.cachedTotalGeneral = totalGeneral;
+      state.accounts.useRemoteSummaryCustomers = false;
+      state.accounts.useRemoteSummaryBanks = false;
+      state.accounts.useRemoteTotalGeneral = false;
+      this.engine.saveState(state);
+
+      const url = `${this.baseUrl}/finance_summary/summary?key=${this.apiKey}`;
+      const payload = {
+        fields: {
+          cashBalance: this._toFirestoreValue(cashBalance),
+          customersTotal: this._toFirestoreValue(customersTotal),
+          totalGeneral: this._toFirestoreValue(totalGeneral),
+          providerBalance: this._toFirestoreValue(providerBalance),
+          banksTotal: this._toFirestoreValue(banksTotal),
+          updatedAt: this._toFirestoreValue(updatedAt)
+        }
+      };
+
+      const res = await fetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`فشل تحديث finance_summary/summary (${res.status}): ${text}`);
+      }
+
+      this._summaryLoaded = true;
+      return {
+        success: true,
+        cashBalance,
+        customersTotal,
+        totalGeneral,
+        providerBalance,
+        banksTotal,
+        updatedAt
+      };
+    } catch (e) {
+      console.warn('Error saving finance_summary/summary to Firebase:', e);
+      throw e;
+    }
+  }
+
+  /**
+   * جلب وتحديث حالة طلب الإيداع داخل مستند users/{uid}/deposit_requests/requests وإرجاع بيانات الطلب (بما فيها bankId/bankName)
+   */
+  async _syncDepositRequestDoc(uid, opId, newStatus = null) {
+    try {
+      const reqUrl = `${this.baseUrl}/users/${uid}/deposit_requests/requests?key=${this.apiKey}`;
+      const res = await fetch(reqUrl);
+      if (!res.ok) return null;
+      const doc = await res.json();
+      const rawReqs = doc.fields?.requests?.arrayValue?.values || [];
+      const requests = rawReqs.map(v => this._fromFirestoreValue(v)).filter(Boolean);
+      const reqIdx = requests.findIndex(r =>
+        String(r.id || r.operationId || r.transactionId || '') === String(opId)
+      );
+      if (reqIdx === -1) return null;
+      const matchedReq = requests[reqIdx];
+      if (newStatus) {
+        requests[reqIdx] = {
+          ...matchedReq,
+          status: newStatus,
+          updatedAt: new Date().toISOString()
+        };
+        await fetch(reqUrl, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fields: {
+              userId: { stringValue: String(uid) },
+              lastUpdated: { timestampValue: new Date().toISOString() },
+              requests: this._toFirestoreValue(requests)
+            }
+          })
+        }).catch(() => null);
+      }
+      return matchedReq;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /**
+   * مطابقة البنك المستهدف من طلب الإيداع بالمعرف أو رقم الحساب أو الاسم الموحد
+   */
+  _matchBankForDeposit(banks = [], target = {}, reqEntry = null) {
+    if (!Array.isArray(banks) || banks.length === 0) return null;
+    const norm = (s) => String(s || '')
+      .replace(/[أإآ]/g, 'ا')
+      .replace(/ة/g, 'ه')
+      .replace(/ى/g, 'ي')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+
+    const targetBankId = String(reqEntry?.bankId || target.bankId || '').trim();
+    if (targetBankId) {
+      const byId = banks.find(b => String(b.id) === targetBankId);
+      if (byId) return byId;
+    }
+
+    const targetAccNum = String(reqEntry?.bankAccountNumber || target.bankAccountNumber || '').trim();
+    if (targetAccNum) {
+      const byAcc = banks.find(b => String(b.accountNumber || '').trim() === targetAccNum);
+      if (byAcc) return byAcc;
+    }
+
+    const rawTitle = String(target.t || target.typeName || '').replace(/^تغذية حساب عبر\s*/i, '').trim();
+    const candidateNames = [
+      reqEntry?.bankName,
+      target.bankName,
+      target.net,
+      target.network,
+      rawTitle
+    ].map(norm).filter(Boolean);
+
+    for (const cname of candidateNames) {
+      const exact = banks.find(b => norm(b.bankName) === cname);
+      if (exact) return exact;
+      const partial = banks.find(b => {
+        const bNorm = norm(b.bankName);
+        return bNorm && (bNorm.includes(cname) || cname.includes(bNorm));
+      });
+      if (partial) return partial;
+    }
+
+    const noteNorm = norm(target.note || target.notes || target.description || '');
+    if (noteNorm) {
+      const inNote = banks.find(b => {
+        const bNorm = norm(b.bankName);
+        return bNorm && noteNorm.includes(bNorm);
+      });
+      if (inNote) return inNote;
+    }
+
+    return null;
+  }
+
+  /**
+   * الموافقة على طلب تغذية/إيداع قيد الانتظار داخل مستند history وإضافة المبلغ لرصيد العميل ورصيد البنك مباشرة
+   */
+  async approvePendingDeposit(uid, opId) {
+    if (!uid || !opId) throw new Error('بيانات الطلب غير مكتملة.');
+
+    // 1. جلب بيانات العميل الحية من فايربيس
+    const userUrl = `${this.baseUrl}/users/${uid}?key=${this.apiKey}`;
+    const userRes = await fetch(userUrl);
+    if (!userRes.ok) throw new Error(`تعذر جلب بيانات العميل (${userRes.status})`);
+    const userDoc = await userRes.json();
+    const uf = userDoc.fields || {};
+    const currentBalance = Number(uf.balance?.doubleValue ?? uf.balance?.integerValue ?? uf.balance?.stringValue ?? 0);
+
+    // 2. جلب مستند history
+    const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
+    const hRes = await fetch(historyUrl);
+    if (!hRes.ok) throw new Error(`تعذر جلب سجل العمليات (${hRes.status})`);
+    const hJson = await hRes.json();
+    const rawValues = hJson.fields?.list?.arrayValue?.values || [];
+    const list = rawValues.map(v => this._fromFirestoreValue(v)).filter(Boolean);
+
+    const idx = list.findIndex(item => String(item.id || item.transactionId || item.transid || item.operationId) === String(opId));
+    if (idx === -1) throw new Error('طلب التغذية غير موجود في السجل.');
+
+    const target = list[idx];
+    if (this._normalizeTxStatus(target.s || target.status, target.r || target.readiness) !== 'pending') {
+      throw new Error('تمت معالجة هذا الطلب مسبقاً.');
+    }
+
+    const amount = Math.abs(Number(target.a !== undefined ? target.a : (target.amount || 0)));
+    if (isNaN(amount) || amount <= 0) throw new Error('مبلغ الطلب غير صالح.');
+
+    const newBalance = currentBalance + amount;
+
+    // 3. تحديث رصيد العميل في فايربيس
+    const patchUserRes = await fetch(`${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { balance: { doubleValue: newBalance } } })
+    });
+    if (!patchUserRes.ok) throw new Error(`فشل تحديث رصيد العميل (${patchUserRes.status})`);
+
+    // 4. تحديث حالة الطلب داخل مستند history ومستند deposit_requests/requests
+    list[idx] = {
+      ...target,
+      s: 'completed',
+      r: 'موافق عليه',
+      readiness: 'تمت الموافقة',
+      pb: currentBalance,
+      nb: newBalance
+    };
+    const patchHistRes = await fetch(historyUrl, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          totalCount: { integerValue: String(list.length) },
+          lastUpdated: { timestampValue: new Date().toISOString() },
+          schema: { stringValue: 'compact_v1' },
+          list: this._toFirestoreValue(list)
+        }
+      })
+    });
+    if (!patchHistRes.ok) throw new Error(`فشل تحديث حالة الطلب في السجل (${patchHistRes.status})`);
+
+    const reqEntry = await this._syncDepositRequestDoc(uid, opId, 'approved');
+
+    // 5. جلب أرصدة البنوك الحية من فايربيس وإضافة المبلغ مباشرة إلى البنك المطابق (أو الكاش إن لم يكن بنكاً)
+    const state = this.engine.getState();
+    const cust = (state.customers || []).find(c => String(c.id) === String(uid) || String(c.uid) === String(uid));
+    if (cust) {
+      cust.balance = newBalance;
+      cust.totalDeposits = (Number(cust.totalDeposits) || 0) + amount;
+    }
+
+    const liveBanks = await this.fetchBankAccounts();
+    const banksList = liveBanks.length > 0 ? liveBanks : (state.accounts.bankAccounts || []);
+    const matchedBank = this._matchBankForDeposit(banksList, target, reqEntry);
+
+    if (matchedBank) {
+      matchedBank.balance = (Number(matchedBank.balance) || 0) + amount;
+      state.accounts.bankAccounts = banksList;
+      await this._saveAllBanksToFirestore(banksList);
+    } else {
+      if (liveBanks.length > 0) state.accounts.bankAccounts = liveBanks;
+      state.accounts.cashBalance = (Number(state.accounts.cashBalance) || 0) + amount;
+    }
+
+    const banksTotal = (state.accounts.bankAccounts || []).reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
+    state.accounts.cachedBanksTotal = banksTotal;
+    state.accounts.useRemoteSummaryCustomers = false;
+    state.accounts.useRemoteSummaryBanks = false;
+    state.accounts.useRemoteTotalGeneral = false;
+    this.engine.saveState(state);
+
+    try {
+      const cached = localStorage.getItem('alqahoum_cached_customers_v2');
+      if (cached) {
+        const cList = JSON.parse(cached);
+        const cIdx = cList.findIndex(c => String(c.id) === String(uid) || String(c.uid) === String(uid));
+        if (cIdx !== -1) {
+          cList[cIdx].balance = newBalance;
+          localStorage.setItem('alqahoum_cached_customers_v2', JSON.stringify(cList));
+        }
+      }
+    } catch (_) {}
+
+    await this.saveFinanceSummary({ banksTotal }).catch(() => null);
+
+    this.sendPersonalNotification(uid, {
+      title: 'قبول طلب الإيداع',
+      body: `تمت الموافقة على طلب التغذية بمبلغ ${amount.toLocaleString()} ريال وإضافته إلى رصيدك. رصيدك الحالي: ${newBalance.toLocaleString()} ريال.`,
+      type: 'deposit_approved',
+      data: { amount, newBalance, trxId: String(opId) }
+    }).catch(() => null);
+
+    return {
+      success: true,
+      amount,
+      newBalance,
+      bankId: matchedBank ? matchedBank.id : null,
+      bankName: matchedBank ? matchedBank.bankName : null,
+      bankNewBalance: matchedBank ? matchedBank.balance : null
+    };
+  }
+
+  /**
+   * إلغاء / رفض طلب تغذية قيد الانتظار داخل مستند history دون إضافة رصيد
+   */
+  async rejectPendingDeposit(uid, opId, reason = 'تم إلغاء الطلب من الإدارة') {
+    if (!uid || !opId) throw new Error('بيانات الطلب غير مكتملة.');
+
+    const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
+    const hRes = await fetch(historyUrl);
+    if (!hRes.ok) throw new Error(`تعذر جلب سجل العمليات (${hRes.status})`);
+    const hJson = await hRes.json();
+    const rawValues = hJson.fields?.list?.arrayValue?.values || [];
+    const list = rawValues.map(v => this._fromFirestoreValue(v)).filter(Boolean);
+
+    const idx = list.findIndex(item => String(item.id || item.transactionId || item.transid || item.operationId) === String(opId));
+    if (idx === -1) throw new Error('طلب التغذية غير موجود في السجل.');
+
+    const target = list[idx];
+    if (this._normalizeTxStatus(target.s || target.status, target.r || target.readiness) !== 'pending') {
+      throw new Error('تمت معالجة هذا الطلب مسبقاً.');
+    }
+
+    const amount = Math.abs(Number(target.a !== undefined ? target.a : (target.amount || 0)));
+
+    list[idx] = {
+      ...target,
+      s: 'cancelled',
+      r: 'ملغي',
+      readiness: 'ملغي'
+    };
+
+    const patchHistRes = await fetch(historyUrl, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          totalCount: { integerValue: String(list.length) },
+          lastUpdated: { timestampValue: new Date().toISOString() },
+          schema: { stringValue: 'compact_v1' },
+          list: this._toFirestoreValue(list)
+        }
+      })
+    });
+    if (!patchHistRes.ok) throw new Error(`فشل تحديث حالة الطلب (${patchHistRes.status})`);
+
+    await this._syncDepositRequestDoc(uid, opId, 'rejected');
+    this.rejectCustomerDeposit(uid, { amount, reason }).catch(() => null);
+
+    return { success: true, amount };
   }
 }
 

@@ -4,6 +4,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <title>لوحة التحكم الإدارية | تطبيق القحوم للسداد الإلكتروني</title>
 
   <!-- FontAwesome 6 Icons -->
@@ -16,7 +19,7 @@
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 
   <!-- Control Panel Official Stylesheet -->
-  <link rel="stylesheet" href="css/styles.css?v=clean21" />
+  <link rel="stylesheet" href="css/styles.css?v=20261111_v2" />
 
   <!-- Global Enforcer for English Numerals (0-9) -->
   <script>
@@ -48,22 +51,70 @@
         Intl.NumberFormat.supportedLocalesOf = OrigNF.supportedLocalesOf;
       }
 
-      // 3. Force Date formatting to always convert numbers to English
+      // 3. Yemen Timezone (Asia/Aden, permanent UTC+3) helpers & Date.prototype defaults
+      const YEMEN_TZ = 'Asia/Aden';
+      const pad2 = (n) => String(n).padStart(2, '0');
+      const pad3 = (n) => String(n).padStart(3, '0');
+      const toYemenShifted = (dateInput) => {
+        const d = window.yemenTime.parseDate(dateInput) || new Date();
+        return new Date(d.getTime() + 3 * 60 * 60 * 1000);
+      };
+      window.yemenTime = {
+        timeZone: YEMEN_TZ,
+        parseDate(dateInput) {
+          if (!dateInput) return null;
+          if (dateInput instanceof Date) return isNaN(dateInput.getTime()) ? null : dateInput;
+          const s = String(dateInput).trim();
+          if (!s) return null;
+          const naiveIso = s.match(/^(\d{4}-\d{2}-\d{2})[T\s]+(\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)$/);
+          if (naiveIso) {
+            const timePart = naiveIso[2].length === 5 ? `${naiveIso[2]}:00` : naiveIso[2];
+            const cleanTime = timePart.replace(/(\.\d{3})\d+/, '$1');
+            const d = new Date(`${naiveIso[1]}T${cleanTime}+03:00`);
+            return isNaN(d.getTime()) ? null : d;
+          }
+          if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+            const d = new Date(`${s}T00:00:00+03:00`);
+            return isNaN(d.getTime()) ? null : d;
+          }
+          const d = new Date(s);
+          return isNaN(d.getTime()) ? null : d;
+        },
+        getLocalIso(dateInput = new Date()) {
+          const y = toYemenShifted(dateInput);
+          return `${y.getUTCFullYear()}-${pad2(y.getUTCMonth() + 1)}-${pad2(y.getUTCDate())}T${pad2(y.getUTCHours())}:${pad2(y.getUTCMinutes())}:${pad2(y.getUTCSeconds())}.${pad3(y.getUTCMilliseconds())}`;
+        },
+        getTimestamp(dateInput = new Date()) {
+          const y = toYemenShifted(dateInput);
+          return `${y.getUTCFullYear()}-${pad2(y.getUTCMonth() + 1)}-${pad2(y.getUTCDate())} ${pad2(y.getUTCHours())}:${pad2(y.getUTCMinutes())}:${pad2(y.getUTCSeconds())}`;
+        },
+        formatDateTime(dateInput, options) {
+          const d = window.yemenTime.parseDate(dateInput);
+          if (!d) return typeof dateInput === 'string' ? dateInput : '';
+          return d.toLocaleString('ar-YE', Object.assign({ timeZone: YEMEN_TZ }, options || {}));
+        },
+        formatTime(dateInput = new Date()) {
+          const d = window.yemenTime.parseDate(dateInput) || new Date();
+          return d.toLocaleTimeString('en-US', { timeZone: YEMEN_TZ, hour12: true, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        }
+      };
+
+      const withYemenTz = (options) => Object.assign({ timeZone: YEMEN_TZ }, options || {});
       const origDateToLocaleTime = Date.prototype.toLocaleTimeString;
       Date.prototype.toLocaleTimeString = function (locales, options) {
-        const res = origDateToLocaleTime.call(this, locales || 'en-US', options);
+        const res = origDateToLocaleTime.call(this, locales || 'en-US', withYemenTz(options));
         return window.toEnglishDigits(res);
       };
 
       const origDateToLocaleDate = Date.prototype.toLocaleDateString;
       Date.prototype.toLocaleDateString = function (locales, options) {
-        const res = origDateToLocaleDate.call(this, locales || 'en-US', options);
+        const res = origDateToLocaleDate.call(this, locales || 'en-US', withYemenTz(options));
         return window.toEnglishDigits(res);
       };
 
       const origDateToLocale = Date.prototype.toLocaleString;
       Date.prototype.toLocaleString = function (locales, options) {
-        const res = origDateToLocale.call(this, locales || 'en-US', options);
+        const res = origDateToLocale.call(this, locales || 'en-US', withYemenTz(options));
         return window.toEnglishDigits(res);
       };
 
@@ -175,10 +226,6 @@
           <i class="fa-solid fa-users"></i>
           <span>العملاء</span>
         </a>
-        <a class="nav-item" data-view="private-balance" onclick="app.navigate('private-balance')">
-          <i class="fa-solid fa-wallet"></i>
-          <span>الرصيد الخاص</span>
-        </a>
 
         <div class="nav-section-title">حسابات السيولة</div>
         <a class="nav-item" data-view="banks" onclick="app.navigate('banks')">
@@ -187,13 +234,15 @@
         </a>
 
         <div class="nav-section-title">العمليات والتواصل</div>
-        <a class="nav-item" onclick="app.openModal('providerDepositModal')">
-          <i class="fa-solid fa-cloud-arrow-up" style="color:var(--primary);"></i>
-          <span>إيداع للمزود</span>
-        </a>
         <a class="nav-item" data-view="notifications" onclick="app.navigate('notifications')">
           <i class="fa-solid fa-bullhorn" style="color:#f59e0b;"></i>
           <span>الاشعارات</span>
+        </a>
+
+        <div class="nav-section-title">إعدادات النظام والتطبيق</div>
+        <a class="nav-item" data-view="rates-and-update" onclick="app.navigate('rates-and-update')">
+          <i class="fa-solid fa-sliders" style="color:#8b5cf6;"></i>
+          <span>تعديل النسب والتحديث</span>
         </a>
       </nav>
 
@@ -256,54 +305,56 @@
 
   <!-- نافذة 1: شحن رصيد عميل -->
   <div class="modal-overlay" id="rechargeModal">
-    <div class="modal-dialog">
+    <div class="modal-dialog" style="max-width: 500px;">
       <div class="modal-header">
-        <h3><i class="fa-solid fa-mobile-screen" style="color:var(--primary); margin-left:8px;"></i> شحن رصيد عميل</h3>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <div style="width:36px; height:36px; border-radius:10px; background:rgba(178,4,67,0.1); color:var(--primary); display:flex; align-items:center; justify-content:center; font-size:16px;">
+            <i class="fa-solid fa-wallet"></i>
+          </div>
+          <h3 style="margin:0;">شحن رصيد عميل</h3>
+        </div>
         <button class="modal-close-btn" onclick="app.closeModal('rechargeModal')">&times;</button>
       </div>
       <form id="rechargeForm" onsubmit="handleRechargeSubmit(event)">
-        <div class="modal-body">
-          <div class="login-field">
-            <label>اختر العميل المستلم</label>
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:14px;">
+          <div class="login-field" style="margin-bottom:0;">
+            <label>العميل المستلم</label>
             <select id="rechargeCustomerSelect" class="form-control" required style="padding-right:14px;">
               <!-- تُعبأ برمجياً -->
             </select>
           </div>
 
-          <div class="login-field">
-            <label>كيف دفع العميل؟ (مصدر استلام النقد)</label>
-            <div class="radio-cards-group">
+          <div class="login-field" style="margin-bottom:0;">
+            <label>طريقة الدفع (مصدر استلام النقد)</label>
+            <div class="radio-cards-group" style="margin-bottom:0;">
               <label class="radio-card-label selected" id="rechargePayCashLabel">
                 <input type="radio" name="rechargePayMethod" value="cash" checked
                   onchange="toggleRechargeBankSelect(this.value)" />
                 <span class="radio-card-content"><i class="fa-solid fa-money-bill-wave"></i> دفع نقداً (كاش)</span>
+                <span class="radio-card-check"></span>
               </label>
               <label class="radio-card-label" id="rechargePayBankLabel">
                 <input type="radio" name="rechargePayMethod" value="bank"
                   onchange="toggleRechargeBankSelect(this.value)" />
                 <span class="radio-card-content"><i class="fa-solid fa-building-columns"></i> تحويل بنكي</span>
+                <span class="radio-card-check"></span>
               </label>
             </div>
           </div>
 
-          <div class="login-field" id="rechargeBankSelectGroup" style="display:none;">
-            <label>اختر الحساب البنكي المستلم</label>
+          <div class="login-field" id="rechargeBankSelectGroup" style="display:none; margin-bottom:0;">
+            <label>الحساب البنكي المستلم</label>
             <select id="rechargeBankSelect" class="form-control" style="padding-right:14px;"></select>
           </div>
 
-          <div class="login-field">
+          <div class="login-field" style="margin-bottom:0;">
             <label>المبلغ المراد شحنه (ريال)</label>
             <input type="number" id="rechargeAmount" class="form-control" placeholder="مثال: 100000" min="1" required />
           </div>
 
-          <div class="login-field">
+          <div class="login-field" style="margin-bottom:0;">
             <label>رقم السند / الإيصال</label>
-            <input type="text" id="rechargeReceiptNumber" class="form-control" placeholder="رقم الإيصال إن وجد" />
-          </div>
-
-          <div class="login-field">
-            <label>ملاحظات إضافية</label>
-            <input type="text" id="rechargeNotes" class="form-control" placeholder="مثال: شحن فوري رصيد باقات" />
+            <input type="text" id="rechargeReceiptNumber" class="form-control" placeholder="أدخل رقم السند / الإيصال" required />
           </div>
         </div>
         <div class="modal-footer">
@@ -320,7 +371,7 @@
   <div class="modal-overlay" id="withdrawModal">
     <div class="modal-dialog">
       <div class="modal-header">
-        <h3><i class="fa-solid fa-hand-holding-dollar" style="color:#d97706; margin-left:8px;"></i> سحب من رصيد عميل
+        <h3><i class="fa-solid fa-hand-holding-dollar" style="color:#d97706; margin-left:8px;"></i> سحب نقدي من رصيد عميل
         </h3>
         <button class="modal-close-btn" onclick="app.closeModal('withdrawModal')">&times;</button>
       </div>
@@ -333,7 +384,7 @@
             <div style="font-size:16px; font-weight:800; color:var(--text-main);" id="withdrawCustomerNameDisplay">—
             </div>
             <div style="display:flex; justify-content:space-between; margin-top:8px; font-size:13px;">
-              <span style="color:var(--text-muted);">رصيد العميل الحالي في فايربيس:</span>
+              <span style="color:var(--text-muted);">رصيد العميل الحالي:</span>
               <strong style="color:var(--success-text); font-size:15px;" id="withdrawCustomerBalanceDisplay">0
                 ريال</strong>
             </div>
@@ -351,15 +402,18 @@
                 <input type="radio" name="withdrawDest" value="cash" checked
                   onchange="toggleWithdrawBankSelect(this.value)" />
                 <span class="radio-card-content"><i class="fa-solid fa-money-bill-wave"></i> صندوق الكاش</span>
+                <span class="radio-card-check"></span>
               </label>
               <label class="radio-card-label" id="withdrawDestBankLabel">
                 <input type="radio" name="withdrawDest" value="bank" onchange="toggleWithdrawBankSelect(this.value)" />
                 <span class="radio-card-content"><i class="fa-solid fa-building-columns"></i> حساب بنكي</span>
+                <span class="radio-card-check"></span>
               </label>
               <label class="radio-card-label" id="withdrawDestDirectLabel">
                 <input type="radio" name="withdrawDest" value="direct"
                   onchange="toggleWithdrawBankSelect(this.value)" />
                 <span class="radio-card-content"><i class="fa-solid fa-hand-holding-hand"></i> تسليم نقد للعميل</span>
+                <span class="radio-card-check"></span>
               </label>
             </div>
           </div>
@@ -379,254 +433,6 @@
           <button type="button" class="btn-secondary" onclick="app.closeModal('withdrawModal')">إلغاء</button>
           <button type="submit" class="btn-primary" id="withdrawSubmitBtn" style="background:#d97706;">
             <i class="fa-solid fa-check"></i> تأكيد السحب وخصم الرصيد
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- نافذة 2: إيداع وتغذية رصيد المزود (Star Mobile) - تصميم عصري مباشر -->
-  <div class="modal-overlay" id="providerDepositModal">
-    <div class="modal-dialog" style="max-width: 530px;">
-      <div class="modal-header">
-        <div style="display:flex; align-items:center; gap:10px;">
-          <div
-            style="width:38px; height:38px; border-radius:10px; background:rgba(178,4,67,0.1); color:var(--primary); display:flex; align-items:center; justify-content:center; font-size:17px;">
-            <i class="fa-solid fa-cloud-arrow-up"></i>
-          </div>
-          <div>
-            <h3 style="margin:0; font-size:16px; font-weight:800;">إيداع وتغذية رصيد المزود</h3>
-            <span style="font-size:11.5px; color:var(--text-muted);">تغذية الأرصدة العامة لتسديد عمليات وباقات
-              العملاء</span>
-          </div>
-        </div>
-        <button class="modal-close-btn" onclick="app.closeModal('providerDepositModal')">&times;</button>
-      </div>
-      <form id="providerDepositForm" onsubmit="handleProviderDepositSubmit(event)">
-        <div class="modal-body">
-          <!-- بطاقة معلومات رصيد المزود المستهدف -->
-          <div
-            style="background:linear-gradient(135deg, rgba(178,4,67,0.06), rgba(178,4,67,0.02)); border:1.5px solid rgba(178,4,67,0.18); border-radius:var(--radius-md); padding:12px 16px; margin-bottom:16px; display:flex; align-items:center; justify-content:space-between;">
-            <div>
-              <div style="font-size:11.5px; color:var(--text-muted); margin-bottom:2px;">الوجهة المحاسبية المباشرة:
-              </div>
-              <div
-                style="font-weight:800; font-size:13.5px; color:var(--primary); display:flex; align-items:center; gap:6px;">
-                <i class="fa-solid fa-server"></i> رصيد المزود
-              </div>
-            </div>
-            <div style="text-align:left;">
-              <div style="font-size:10.5px; color:var(--text-muted);">رصيد المزود الحالي</div>
-              <strong style="font-size:15px; font-weight:800; color:var(--success-text);"
-                id="provModalCurrentBalance">75 ريال</strong>
-            </div>
-          </div>
-
-          <!-- اختيار الحساب البنكي المصدر بتصميم بطاقات أنيقة -->
-          <div class="login-field" style="margin-bottom:14px;">
-            <label style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <span>اختر الحساب البنكي المصدر (المحول منه) <strong style="color:var(--danger-text);">*</strong></span>
-              <span style="font-size:11px; color:var(--text-muted);" id="provSelectedBankBalanceHint"></span>
-            </label>
-            <div class="bank-cards-select-list" id="providerBankCardsList">
-              <!-- يتم تعبئتها ديناميكياً ببطاقات الحسابات البنكية -->
-            </div>
-            <input type="hidden" id="providerSelectedBankId" required />
-          </div>
-
-          <!-- مبلغ الإيداع -->
-          <div class="login-field" style="margin-bottom:14px;">
-            <label>مبلغ الإيداع للمزود (ريال يمني) <strong style="color:var(--danger-text);">*</strong></label>
-            <div style="position:relative;">
-              <input type="number" id="providerDepositAmount" class="form-control" placeholder="مثال: 500000" min="1"
-                required style="padding-left:74px; font-size:15px; font-weight:700;" />
-              <span
-                style="position:absolute; left:14px; top:50%; transform:translateY(-50%); font-size:12px; font-weight:700; color:var(--text-muted);">ريال
-                يمني</span>
-            </div>
-          </div>
-
-          <div class="login-field" style="margin-bottom:8px;">
-            <label>رقم الإيصال / رقم الحساب</label>
-            <input type="text" id="providerReceipt" class="form-control"
-              placeholder="أدخل رقم إشعار التحويل أو الإيداع البنكي" />
-          </div>
-        </div>
-        <div class="modal-footer"
-          style="padding: 14px 20px; background: var(--bg-subtle); border-top: 1px solid var(--border-light); display: flex; gap: 10px; justify-content: flex-end; align-items: center;">
-          <button type="button" class="btn-secondary" onclick="app.closeModal('providerDepositModal')"
-            style="padding: 10px 20px; font-weight: 700; border-radius: 8px;">إلغاء</button>
-          <button type="submit" class="btn-primary" id="providerDepositSubmitBtn"
-            style="background: #B20443 !important; color: #FFFFFF !important; font-weight: 800; font-size: 14px; padding: 11px 26px; border-radius: 8px; border: none; box-shadow: 0 4px 12px rgba(178, 4, 67, 0.35); cursor: pointer; display: flex; align-items: center; gap: 8px;">
-            <i class="fa-solid fa-check"></i> تأكيد الإيداع للمزود
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- نافذة 2.5: تغذية الرصيد الخاص بمالك النظام -->
-  <div class="modal-overlay" id="ownerPrivateDepositModal">
-    <div class="modal-dialog" style="max-width: 500px;">
-      <div class="modal-header">
-        <div style="display:flex; align-items:center; gap:10px;">
-          <div
-            style="width:38px; height:38px; border-radius:10px; background:rgba(5,150,105,0.1); color:#059669; display:flex; align-items:center; justify-content:center; font-size:17px;">
-            <i class="fa-solid fa-wallet"></i>
-          </div>
-          <div>
-            <h3 style="margin:0; font-size:16px; font-weight:800;">تغذية الرصيد الخاص بالمالك</h3>
-            <span style="font-size:11.5px; color:var(--text-muted);">إيداع وزيادة رأس المال الخاص المستقل عن أموال
-              العملاء</span>
-          </div>
-        </div>
-        <button class="modal-close-btn" onclick="app.closeModal('ownerPrivateDepositModal')">&times;</button>
-      </div>
-      <form id="ownerPrivateDepositForm" onsubmit="handleOwnerPrivateDepositSubmit(event)">
-        <div class="modal-body">
-          <!-- بطاقة الرصيد الحالي -->
-          <div
-            style="background:rgba(5,150,105,0.06); border:1.5px solid rgba(5,150,105,0.22); border-radius:var(--radius-md); padding:12px 16px; margin-bottom:16px; display:flex; align-items:center; justify-content:space-between;">
-            <div>
-              <div style="font-size:11.5px; color:var(--text-muted); margin-bottom:2px;">الحساب المالي المستهدف:</div>
-              <div style="font-weight:800; font-size:13.5px; color:#065F46; display:flex; align-items:center; gap:6px;">
-                <i class="fa-solid fa-user-shield" style="color:#059669;"></i> الرصيد الخاص بمالك النظام (صافي)
-              </div>
-            </div>
-            <div style="text-align:left;">
-              <div style="font-size:10.5px; color:var(--text-muted);">الرصيد الخاص الحالي</div>
-              <strong style="font-size:16px; font-weight:800; color:#059669;" id="ownerModalCurrentBalance">0
-                ريال</strong>
-            </div>
-          </div>
-
-          <!-- المبلغ -->
-          <div class="login-field" style="margin-bottom:14px;">
-            <label>المبلغ المراد إيداعه في الرصيد الخاص (ريال يمني) <strong
-                style="color:var(--danger-text);">*</strong></label>
-            <div style="position:relative;">
-              <input type="number" id="ownerDepositAmount" class="form-control" placeholder="مثال: 500000" min="1"
-                required style="padding-left:74px; font-size:15px; font-weight:700;" />
-              <span
-                style="position:absolute; left:14px; top:50%; transform:translateY(-50%); font-size:12px; font-weight:700; color:var(--text-muted);">ريال
-                يمني</span>
-            </div>
-          </div>
-
-          <!-- رقم الإيصال / الحوالة (إلزامي للربط المباشر مع API) -->
-          <div class="login-field" style="margin-bottom:14px;">
-            <label style="display:flex; justify-content:space-between; align-items:center;">
-              <span>رقم الإيصال / الحوالة البنكية <strong style="color:var(--danger-text);">*</strong></span>
-              <span style="font-size:11px; color:#059669; font-weight:700;"><i class="fa-solid fa-circle-check"></i>
-                مطلوب للتحقق التلقائي والربط</span>
-            </label>
-            <input type="text" id="ownerDepositReceipt" class="form-control"
-              placeholder="أدخل رقم الإشعار أو الحوالة للتحقق التلقائي" required
-              style="font-size:14px; font-weight:600;" />
-          </div>
-        </div>
-        <div class="modal-footer"
-          style="padding: 14px 20px; background: var(--bg-subtle); border-top: 1px solid var(--border-light); display: flex; gap: 10px; justify-content: flex-end; align-items: center;">
-          <button type="button" class="btn-secondary" onclick="app.closeModal('ownerPrivateDepositModal')"
-            style="padding: 10px 20px; font-weight: 700; border-radius: 8px;">إلغاء</button>
-          <button type="submit" class="btn-primary" id="ownerDepositSubmitBtn"
-            style="background: #059669 !important; color: #FFFFFF !important; font-weight: 800; font-size: 14px; padding: 11px 26px; border-radius: 8px; border: none; box-shadow: 0 4px 12px rgba(5, 150, 105, 0.35); cursor: pointer; display: flex; align-items: center; gap: 8px;">
-            <i class="fa-solid fa-check"></i> تأكيد تغذية الرصيد الخاص
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- نافذة 3: إضافة دين جديد لعميل -->
-  <div class="modal-overlay" id="addDebtModal">
-    <div class="modal-dialog">
-      <div class="modal-header">
-        <h3><i class="fa-solid fa-hand-holding-dollar" style="color:var(--primary); margin-left:8px;"></i> إضافة دين
-          جديد لعميل</h3>
-        <button class="modal-close-btn" onclick="app.closeModal('addDebtModal')">&times;</button>
-      </div>
-      <form onsubmit="handleAddDebtSubmit(event)">
-        <div class="modal-body">
-          <div class="login-field">
-            <label>اختر العميل المدين</label>
-            <select id="debtCustomerSelect" class="form-control" required style="padding-right:14px;"></select>
-          </div>
-          <div class="login-field">
-            <label>مبلغ الدين (ريال)</label>
-            <input type="number" id="debtAmount" class="form-control" placeholder="مثال: 150000" min="1" required />
-          </div>
-          <div class="login-field">
-            <label>رقم سند الدين</label>
-            <input type="text" id="debtReceipt" class="form-control" placeholder="رقم السند الورقي أو الاتفاق" />
-          </div>
-          <div class="login-field">
-            <label>البيان / الوصف</label>
-            <input type="text" id="debtDescription" class="form-control" placeholder="تسهيل سداد كروت شبكات" required />
-          </div>
-          <div class="login-field">
-            <label>ملاحظات</label>
-            <input type="text" id="debtNotes" class="form-control" placeholder="أجل السداد، الضمانات..." />
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn-secondary" onclick="app.closeModal('addDebtModal')">إلغاء</button>
-          <button type="submit" class="btn-primary">
-            <i class="fa-solid fa-check"></i> تأكيد إضافة الدين
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- نافذة 4: سداد دين -->
-  <div class="modal-overlay" id="repayDebtModal">
-    <div class="modal-dialog">
-      <div class="modal-header">
-        <h3><i class="fa-solid fa-receipt" style="color:var(--primary); margin-left:8px;"></i> تسجيل سداد دين</h3>
-        <button class="modal-close-btn" onclick="app.closeModal('repayDebtModal')">&times;</button>
-      </div>
-      <form onsubmit="handleRepayDebtSubmit(event)">
-        <input type="hidden" id="repayDebtIdHidden" />
-        <div class="modal-body">
-          <div id="repayDebtInfoText"
-            style="margin-bottom:14px; padding:10px; background:var(--bg-scaffold); border-radius:var(--radius-sm); font-size:13px;">
-          </div>
-
-          <div class="login-field">
-            <label>طريقة استلام المبلغ المسدد</label>
-            <div class="radio-cards-group">
-              <label class="radio-card-label selected">
-                <input type="radio" name="repayMethod" value="cash" checked
-                  onchange="toggleRepayBankSelect(this.value)" />
-                <span class="radio-card-content"><i class="fa-solid fa-money-bill-wave"></i> استلام كاش</span>
-              </label>
-              <label class="radio-card-label">
-                <input type="radio" name="repayMethod" value="bank" onchange="toggleRepayBankSelect(this.value)" />
-                <span class="radio-card-content"><i class="fa-solid fa-building-columns"></i> إيداع بحساب بنكي</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="login-field" id="repayBankSelectGroup" style="display:none;">
-            <label>اختر الحساب البنكي</label>
-            <select id="repayBankSelect" class="form-control" style="padding-right:14px;"></select>
-          </div>
-
-          <div class="login-field">
-            <label>المبلغ المسدد (ريال)</label>
-            <input type="number" id="repayDebtAmount" class="form-control" min="1" required />
-          </div>
-
-          <div class="login-field">
-            <label>رقم سند القبض / الإيصال</label>
-            <input type="text" id="repayReceipt" class="form-control" placeholder="رقم سند التحصيل" />
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn-secondary" onclick="app.closeModal('repayDebtModal')">إلغاء</button>
-          <button type="submit" class="btn-primary">
-            <i class="fa-solid fa-check"></i> تأكيد السداد المالي
           </button>
         </div>
       </form>
@@ -728,7 +534,7 @@
 
   <!-- نافذة 7: تفاصيل كشف حساب العميل والعمليات المباشرة -->
   <div class="modal-overlay" id="customerDetailModal">
-    <div class="modal-dialog" style="max-width:860px;">
+    <div class="modal-dialog" style="width:95vw; max-width:1360px;">
       <div class="modal-header">
         <h3><i class="fa-solid fa-address-card" style="color:var(--primary); margin-left:8px;"></i> كشف حساب العميل
           وعملياته المباشرة</h3>
@@ -760,7 +566,6 @@
               style="padding-right:14px;">
               <option value="cash">صندوق الكاش</option>
               <option value="provider">رصيد المزود</option>
-              <option value="owner_private">الرصيد الخاص بمالك النظام</option>
               <option value="bank">حساب بنكي معين</option>
             </select>
           </div>
@@ -787,33 +592,6 @@
           <button type="submit" class="btn-primary">تنفيذ التسوية وقيد العملية</button>
         </div>
       </form>
-    </div>
-  </div>
-
-  <!-- نافذة مخصصة: كشف حساب بنكي تفصيلي -->
-  <div class="modal-overlay" id="bankStatementModal">
-    <div class="modal-dialog" style="max-width: 800px;">
-      <div class="modal-header">
-        <h3>
-          <i class="fa-solid fa-list-check" style="color:var(--primary); margin-left:8px;"></i>
-          <span>كشف حساب: </span><span id="bankStatementBankName" style="color:var(--color-banks);">-</span>
-        </h3>
-        <button class="modal-close-btn" onclick="app.closeModal('bankStatementModal')">&times;</button>
-      </div>
-      <div class="modal-body">
-        <div
-          style="background:var(--bg-light, #f8fafc); border:1px solid var(--border-color, #e2e8f0); border-radius:10px; padding:12px 18px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:center;">
-          <span style="font-size:13px; color:var(--text-muted);">الرصيد المالي الحالي للحساب</span>
-          <strong id="bankStatementBankBal" style="font-size:17px; color:var(--primary);">- ريال</strong>
-        </div>
-        <div id="bankStatementModalBody" style="max-height: 400px; overflow-y: auto;"></div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn-secondary" onclick="app.closeModal('bankStatementModal')">إغلاق</button>
-        <button type="button" class="btn-primary" onclick="window.print()">
-          <i class="fa-solid fa-print"></i> طباعة كشف الحساب
-        </button>
-      </div>
     </div>
   </div>
 
@@ -849,22 +627,55 @@
             <label id="bankOpAmountLabel">مبلغ العملية (ريال)</label>
             <input type="number" id="bankOpAmount" class="form-control" placeholder="0" min="1" required />
           </div>
-
-          <div class="login-field">
-            <label>رقم السند أو الإيصال</label>
-            <input type="text" id="bankOpReceipt" class="form-control" placeholder="رقم السند أو الإشعار" />
-          </div>
-
-          <div class="login-field">
-            <label>ملاحظات (اختياري)</label>
-            <input type="text" id="bankOpNotes" class="form-control" placeholder="ملاحظات توضيحية للعملية..." />
-          </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn-secondary" onclick="app.closeModal('bankOperationModal')">إلغاء</button>
           <button type="submit" class="btn-primary" id="bankOpSubmitBtn"
             style="background:#B20443; border-color:#B20443;">
             <i class="fa-solid fa-check"></i> <span id="bankOpBtnText">تأكيد العملية</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- نافذة مخصصة 9أ: التحويل بين الحسابات (بنك ↔ بنك أو بنك ↔ كاش) -->
+  <div class="modal-overlay" id="accountTransferModal">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>
+          <i class="fa-solid fa-right-left" style="color:var(--primary, #B20443); margin-left:8px;"></i>
+          <span>تحويل من حساب إلى حساب آخر</span>
+        </h3>
+        <button class="modal-close-btn" onclick="app.closeModal('accountTransferModal')">&times;</button>
+      </div>
+      <form id="accountTransferForm" onsubmit="handleAccountTransferSubmit(event)">
+        <div class="modal-body">
+          <div class="login-field">
+            <label>من حساب (المصدر)</label>
+            <select id="transferFromSelect" class="form-control" onchange="updateTransferAccountPreview()" required></select>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+              الرصيد المتوفر بالمصدر: <strong id="transferFromBalanceHint" style="color:var(--danger-text, #ef4444);">0 ريال</strong>
+            </div>
+          </div>
+
+          <div class="login-field">
+            <label>إلى حساب (الوجهة)</label>
+            <select id="transferToSelect" class="form-control" onchange="updateTransferAccountPreview()" required></select>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+              الرصيد الحالي بالوجهة: <strong id="transferToBalanceHint" style="color:var(--success-text, #10b981);">0 ريال</strong>
+            </div>
+          </div>
+
+          <div class="login-field">
+            <label>مبلغ التحويل (ريال)</label>
+            <input type="number" id="transferAmount" class="form-control" placeholder="0" min="1" required />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" onclick="app.closeModal('accountTransferModal')">إلغاء</button>
+          <button type="submit" class="btn-primary" id="accountTransferSubmitBtn" style="background:#B20443; border-color:#B20443;">
+            <i class="fa-solid fa-right-left"></i> تأكيد التحويل
           </button>
         </div>
       </form>
@@ -938,12 +749,12 @@
 
   <!-- Scripts -->
   <script src="js/jsrsasign.min.js"></script>
-  <script src="js/data.js?v=20261104_direct_live_cust"></script>
-  <script src="js/accounting.js?v=20261104_direct_live_cust"></script>
-  <script src="js/provider-service.js?v=20261104_direct_live_cust"></script>
-  <script src="js/firebase-service.js?v=20261104_subcollections_history_v1"></script>
-  <script src="js/auth.js?v=20261104_subcollections_history_v1"></script>
-  <script src="js/app.js?v=20261104_subcollections_history_v1"></script>
+  <script src="js/data.js?v=20261111_unified_v21"></script>
+  <script src="js/accounting.js?v=20261111_unified_v21"></script>
+  <script src="js/provider-service.js?v=20261111_unified_v21"></script>
+  <script src="js/firebase-service.js?v=20261111_unified_v21"></script>
+  <script src="js/auth.js?v=20261111_unified_v21"></script>
+  <script src="js/app.js?v=20261111_unified_v21"></script>
 
   <!-- مساعدات النماذج والأحداث السريعة -->
   <script>
@@ -951,22 +762,13 @@
     function populateModalSelects() {
       const state = window.accountingEngine.getState();
       const custSelect = document.getElementById('rechargeCustomerSelect');
-      const debtCustSelect = document.getElementById('debtCustomerSelect');
       const rechargeBankSelect = document.getElementById('rechargeBankSelect');
-      const repayBankSelect = document.getElementById('repayBankSelect');
       const settleBankSelect = document.getElementById('settleBankSelect');
       const withdrawBankSelect = document.getElementById('withdrawBankSelect');
-      const ownerBankSelect = document.getElementById('ownerDepositBankSelect');
 
       if (custSelect) {
         custSelect.innerHTML = (state.customers || []).map(c =>
           `<option value="${c.id}">${c.name} (${c.phone}) - رصيده: ${Number(c.balance).toLocaleString()} ريال</option>`
-        ).join('');
-      }
-
-      if (debtCustSelect) {
-        debtCustSelect.innerHTML = (state.customers || []).map(c =>
-          `<option value="${c.id}">${c.name} (${c.phone}) - دينه: ${Number(c.debt).toLocaleString()} ريال</option>`
         ).join('');
       }
 
@@ -976,78 +778,8 @@
       ).join('');
 
       if (rechargeBankSelect) rechargeBankSelect.innerHTML = banksOptions;
-      if (repayBankSelect) repayBankSelect.innerHTML = banksOptions;
       if (settleBankSelect) settleBankSelect.innerHTML = banksOptions;
       if (withdrawBankSelect) withdrawBankSelect.innerHTML = banksOptions;
-      if (ownerBankSelect) ownerBankSelect.innerHTML = banksOptions;
-
-      // تحديث رصيد المزود في نافذة التغذية
-      const provModalBal = document.getElementById('provModalCurrentBalance');
-      if (provModalBal) {
-        provModalBal.textContent = `${Number(state.accounts.providerBalance || 0).toLocaleString()} ريال`;
-      }
-
-      // تحديث رصيد المالك في نافذة تغذية الرصيد الخاص
-      const ownerModalBal = document.getElementById('ownerModalCurrentBalance');
-      if (ownerModalBal) {
-        ownerModalBal.textContent = `${Number(state.accounts.ownerPrivateBalance || 0).toLocaleString()} ريال`;
-      }
-
-      // تعبئة بطاقات الحسابات البنكية في نافذة تغذية المزود
-      const provCardsList = document.getElementById('providerBankCardsList');
-      const hiddenBankInput = document.getElementById('providerSelectedBankId');
-      if (provCardsList) {
-        if (banks.length === 0) {
-          provCardsList.innerHTML = '<div style="color:var(--text-muted); font-size:12px; padding:12px; text-align:center;">لا توجد حسابات بنكية مضافة. يرجى إضافة حساب بنكي من قسم البنوك.</div>';
-          if (hiddenBankInput) hiddenBankInput.value = '';
-        } else {
-          if (!hiddenBankInput.value || !banks.find(b => b.id === hiddenBankInput.value)) {
-            hiddenBankInput.value = banks[0].id;
-          }
-          provCardsList.innerHTML = banks.map(b => {
-            const isSelected = b.id === hiddenBankInput.value;
-            return `
-              <div class="bank-select-card ${isSelected ? 'selected' : ''}" id="bank-card-${b.id}" onclick="selectProviderBank('${b.id}')">
-                <div class="bank-select-card-info">
-                  <div class="bank-select-card-icon">
-                    <i class="fa-solid fa-building-columns"></i>
-                  </div>
-                  <div class="bank-select-card-names">
-                    <div class="bank-select-name">${b.bankName}</div>
-                    <div class="bank-select-accnum" style="display:${b.accountNumber ? 'block' : 'none'};">حساب: ${b.accountNumber || ''}</div>
-                  </div>
-                </div>
-                <div class="bank-select-card-balance">
-                  <span class="bank-select-bal-label">الرصيد المتاح</span>
-                  <span class="bank-select-bal-val">${Number(b.balance || 0).toLocaleString()} ريال</span>
-                </div>
-              </div>
-            `;
-          }).join('');
-
-          // تحديث تلميح الرصيد للبنك المختار
-          const selBank = banks.find(b => b.id === hiddenBankInput.value);
-          const hint = document.getElementById('provSelectedBankBalanceHint');
-          if (hint && selBank) {
-            hint.innerHTML = `الرصيد المتاح: <strong style="color:var(--success-text);">${Number(selBank.balance).toLocaleString()} ريال</strong>`;
-          }
-        }
-      }
-    }
-
-    // دالة تحديد الحساب البنكي لتغذية المزود
-    function selectProviderBank(bankId) {
-      const hiddenBankInput = document.getElementById('providerSelectedBankId');
-      if (hiddenBankInput) hiddenBankInput.value = bankId;
-      document.querySelectorAll('#providerBankCardsList .bank-select-card').forEach(el => {
-        el.classList.toggle('selected', el.id === `bank-card-${bankId}`);
-      });
-      const state = window.accountingEngine.getState();
-      const bank = (state.accounts.bankAccounts || []).find(b => b.id === bankId);
-      const hint = document.getElementById('provSelectedBankBalanceHint');
-      if (hint && bank) {
-        hint.innerHTML = `الرصيد المتاح: <strong style="color:var(--success-text);">${Number(bank.balance).toLocaleString()} ريال</strong>`;
-      }
     }
 
     function toggleWithdrawBankSelect(val) {
@@ -1100,11 +832,15 @@
     });
 
     function toggleRechargeBankSelect(val) {
-      document.getElementById('rechargeBankSelectGroup').style.display = val === 'bank' ? 'block' : 'none';
-    }
-
-    function toggleRepayBankSelect(val) {
-      document.getElementById('repayBankSelectGroup').style.display = val === 'bank' ? 'block' : 'none';
+      const bankGroup = document.getElementById('rechargeBankSelectGroup');
+      const bankSelect = document.getElementById('rechargeBankSelect');
+      const isBank = val === 'bank';
+      if (bankGroup) bankGroup.style.display = isBank ? 'block' : 'none';
+      if (bankSelect) bankSelect.required = isBank;
+      const cashLabel = document.getElementById('rechargePayCashLabel');
+      const bankLabel = document.getElementById('rechargePayBankLabel');
+      if (cashLabel) cashLabel.classList.toggle('selected', !isBank);
+      if (bankLabel) bankLabel.classList.toggle('selected', isBank);
     }
 
     function handleSettleAccountChange(val) {
@@ -1114,16 +850,21 @@
     // إرسال شحن العميل مع منع Double Submit
     async function handleRechargeSubmit(e) {
       e.preventDefault();
+      const customerId = document.getElementById('rechargeCustomerSelect').value;
+      const paymentMethod = document.querySelector('input[name="rechargePayMethod"]:checked')?.value || 'cash';
+      const bankId = paymentMethod === 'bank' ? document.getElementById('rechargeBankSelect').value : null;
+      const amount = Number(document.getElementById('rechargeAmount').value);
+      const receiptNumber = (document.getElementById('rechargeReceiptNumber')?.value || '').trim();
+      const notes = (document.getElementById('rechargeNotes')?.value || '').trim();
+
+      if (!receiptNumber) {
+        alert('يرجى إدخال رقم السند / الإيصال.');
+        return;
+      }
+
       const btn = document.getElementById('rechargeSubmitBtn');
       btn.disabled = true;
       btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري شحن الرصيد...';
-
-      const customerId = document.getElementById('rechargeCustomerSelect').value;
-      const paymentMethod = document.querySelector('input[name="rechargePayMethod"]:checked').value;
-      const bankId = paymentMethod === 'bank' ? document.getElementById('rechargeBankSelect').value : null;
-      const amount = Number(document.getElementById('rechargeAmount').value);
-      const receiptNumber = document.getElementById('rechargeReceiptNumber').value.trim();
-      const notes = document.getElementById('rechargeNotes').value.trim();
 
       try {
         let res;
@@ -1152,6 +893,7 @@
         alert(`تمت عملية شحن الرصيد بنجاح ومباشرة في فايربيس!\nرقم العملية: ${res.trxId}\nالرصيد الجديد: ${Number(res.newBalance).toLocaleString()} ريال`);
         window.app.closeModal('rechargeModal');
         document.getElementById('rechargeForm').reset();
+        toggleRechargeBankSelect('cash');
         populateModalSelects();
         window.app.navigate(window.app.currentView);
       } catch (err) {
@@ -1159,174 +901,6 @@
       } finally {
         btn.disabled = false;
         btn.innerHTML = '<i class="fa-solid fa-check"></i> تأكيد الشحن المالي';
-      }
-    }
-
-    // إرسال إيداع وتغذية رصيد المزود (مباشر للأرصدة العامة من الحساب البنكي المختار)
-    async function handleProviderDepositSubmit(e) {
-      e.preventDefault();
-      const btn = document.getElementById('providerDepositSubmitBtn');
-      btn.disabled = true;
-      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري التنفيذ...';
-
-      const bankId = document.getElementById('providerSelectedBankId').value;
-      if (!bankId) {
-        alert('يرجى اختيار الحساب البنكي المصدر.');
-        btn.disabled = false;
-        btn.innerHTML = '<i class="fa-solid fa-check"></i> تأكيد الإيداع للمزود';
-        return;
-      }
-
-      const amount = Number(document.getElementById('providerDepositAmount').value);
-      const receiptNumber = document.getElementById('providerReceipt').value.trim();
-      const notes = document.getElementById('providerNotes')?.value?.trim() || 'تغذية رصيد المزود';
-
-      const state = window.accountingEngine.getState();
-      const bank = (state.accounts.bankAccounts || []).find(b => b.id === bankId);
-      const bankName = bank ? bank.bankName : 'الحساب البنكي';
-
-      const ok = await window.showAppConfirm(`هل أنت متأكد من تحويل وتغذية مبلغ ${amount.toLocaleString()} ريال من "${bankName}" إلى رصيد المزود Star Mobile (الأرصدة العامة)؟`, 'تأكيد الإيداع للمزود');
-      if (!ok) {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="fa-solid fa-check"></i> تأكيد الإيداع للمزود';
-        return;
-      }
-
-      try {
-        const res = window.accountingEngine.depositToProvider({
-          targetFund: 'customers',
-          source: 'bank',
-          bankId,
-          amount,
-          receiptNumber,
-          notes,
-          executor: window.authManager.getCurrentUser()?.name || 'المدير العام'
-        });
-
-        alert(`تم تنفيذ إيداع وتغذية رصيد المزود بنجاح!\nرقم العملية: ${res.trxId}`);
-        window.app.closeModal('providerDepositModal');
-        document.getElementById('providerDepositForm').reset();
-        populateModalSelects();
-        window.app.navigate(window.app.currentView);
-      } catch (err) {
-        alert(`فشل الإيداع للمزود:\n${err.message}`);
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="fa-solid fa-check"></i> تأكيد الإيداع للمزود';
-      }
-    }
-
-    // إرسال تغذية الرصيد الخاص بالمالك (ربط وتحديث مباشر لحساب المالك 771042329 في فايربيس)
-    async function handleOwnerPrivateDepositSubmit(e) {
-      e.preventDefault();
-      const btn = document.getElementById('ownerDepositSubmitBtn');
-      const originalHtml = btn.innerHTML;
-      btn.disabled = true;
-      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري التغذية وتحديث الحساب في فايربيس...';
-
-      const amount = Number(document.getElementById('ownerDepositAmount').value);
-      const receiptNumber = document.getElementById('ownerDepositReceipt').value.trim();
-      if (!receiptNumber) {
-        alert('رقم الإيصال / الحوالة إلزامي ومطلوب للتحقق التلقائي من العملية.');
-        btn.disabled = false;
-        btn.innerHTML = originalHtml;
-        return;
-      }
-      const notes = 'تغذية الرصيد الخاص بالمالك (تحديث مباشر لحساب 771042329 في قاعدة البيانات)';
-
-      try {
-        let res;
-        if (window.firebaseService && typeof window.firebaseService.depositOwnerPrivateBalance === 'function') {
-          res = await window.firebaseService.depositOwnerPrivateBalance({
-            amount,
-            source: 'external',
-            receiptNumber,
-            notes,
-            executor: window.authManager.getCurrentUser()?.name || 'المدير العام'
-          });
-        } else {
-          res = window.accountingEngine.depositToOwnerPrivateBalance({
-            amount,
-            source: 'external',
-            receiptNumber,
-            notes,
-            executor: window.authManager.getCurrentUser()?.name || 'المدير العام'
-          });
-        }
-
-        alert(`تمت تغذية الرصيد الخاص وتحديث حساب المالك (771042329) في فايربيس بنجاح!\nالمبلغ المضاف: ${amount.toLocaleString()} ريال\nرقم الإيصال: ${receiptNumber}\nالرصيد الخاص الجديد: ${Number(res.newBalance).toLocaleString()} ريال\nرقم القيد: ${res.trxId}`);
-        window.app.closeModal('ownerPrivateDepositModal');
-        document.getElementById('ownerPrivateDepositForm').reset();
-        populateModalSelects();
-        if (window.app && typeof window.app.renderCurrentView === 'function') {
-          window.app.renderCurrentView();
-        } else {
-          window.app.navigate('private-balance');
-        }
-      } catch (err) {
-        alert(`فشل تغذية الرصيد الخاص:\n${err.message}`);
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = originalHtml;
-      }
-    }
-
-    // إضافة دين جديد
-    async function handleAddDebtSubmit(e) {
-      e.preventDefault();
-      const customerId = document.getElementById('debtCustomerSelect').value;
-      const amount = Number(document.getElementById('debtAmount').value);
-      const receiptNumber = document.getElementById('debtReceipt').value.trim();
-      const description = document.getElementById('debtDescription').value.trim();
-      const notes = document.getElementById('debtNotes').value.trim();
-
-      const ok = await window.showAppConfirm(`هل أنت متأكد من خصم ${amount.toLocaleString()} ريال من رصيدك الخاص وإضافتها كدين على العميل؟`, 'تأكيد قيد الدين');
-      if (!ok) return;
-
-      try {
-        const res = window.accountingEngine.issueDebt({
-          customerId,
-          amount,
-          receiptNumber,
-          description,
-          notes,
-          executor: window.authManager.getCurrentUser()?.name || 'المدير العام'
-        });
-
-        alert(`تمت إضافة الدين وقيده محاسبياً بنجاح!\nرقم القيد: ${res.debtId}\nرقم العملية: ${res.trxId}`);
-        window.app.closeModal('addDebtModal');
-        populateModalSelects();
-        window.app.navigate(window.app.currentView);
-      } catch (err) {
-        alert(`فشل إصدار الدين:\n${err.message}`);
-      }
-    }
-
-    // سداد دين
-    function handleRepayDebtSubmit(e) {
-      e.preventDefault();
-      const debtId = document.getElementById('repayDebtIdHidden').value;
-      const paymentMethod = document.querySelector('input[name="repayMethod"]:checked').value;
-      const bankId = paymentMethod === 'bank' ? document.getElementById('repayBankSelect').value : null;
-      const amount = Number(document.getElementById('repayDebtAmount').value);
-      const receiptNumber = document.getElementById('repayReceipt').value.trim();
-
-      try {
-        const res = window.accountingEngine.repayDebt({
-          debtId,
-          amount,
-          paymentMethod,
-          bankId,
-          receiptNumber,
-          executor: window.authManager.getCurrentUser()?.name || 'المدير العام'
-        });
-
-        alert(`تم تسجيل سداد الدين بنجاح وإيداع المبلغ في ${paymentMethod === 'cash' ? 'الكاش' : 'الحساب البنكي'}!\nالمتبقي على العميل: ${res.remainingDebt.toLocaleString()} ريال`);
-        window.app.closeModal('repayDebtModal');
-        populateModalSelects();
-        window.app.navigate(window.app.currentView);
-      } catch (err) {
-        alert(`فشل سداد الدين:\n${err.message}`);
       }
     }
 
@@ -1452,8 +1026,6 @@
       const bankId = document.getElementById('bankOpBankId').value;
       const type = document.getElementById('bankOpType').value;
       const amount = Number(document.getElementById('bankOpAmount').value);
-      const receipt = document.getElementById('bankOpReceipt').value.trim();
-      const notes = document.getElementById('bankOpNotes').value.trim();
 
       if (isNaN(amount) || amount <= 0) {
         window.showToast('يرجى إدخال مبلغ صالح أكبر من صفر', 'error');
@@ -1470,8 +1042,6 @@
           bankId,
           type,
           amount,
-          receiptNumber: receipt || (type === 'deposit' ? 'إيداع بنكي' : 'سحب بنكي'),
-          notes: notes,
           executor: window.authManager.getCurrentUser()?.name || 'المدير العام'
         });
 
@@ -1481,6 +1051,62 @@
         window.app.renderCurrentView();
       } catch (err) {
         window.showToast(err.message || 'حدث خطأ أثناء تنفيذ العملية', 'error');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = originalText;
+      }
+    }
+
+    function updateTransferAccountPreview() {
+      const fromId = document.getElementById('transferFromSelect')?.value;
+      const toId = document.getElementById('transferToSelect')?.value;
+      const fromHint = document.getElementById('transferFromBalanceHint');
+      const toHint = document.getElementById('transferToBalanceHint');
+      const state = window.accountingEngine.getState();
+      const getBal = (id) => {
+        if (String(id) === 'cash') return Number(state.accounts.cashBalance) || 0;
+        const b = (state.accounts.bankAccounts || []).find(x => String(x.id) === String(id));
+        return b ? (Number(b.balance) || 0) : 0;
+      };
+      if (fromHint) fromHint.textContent = `${getBal(fromId).toLocaleString()} ريال`;
+      if (toHint) toHint.textContent = `${getBal(toId).toLocaleString()} ريال`;
+    }
+
+    // معالجة التحويل بين الحسابات (بنك أو كاش)
+    async function handleAccountTransferSubmit(e) {
+      e.preventDefault();
+      const fromAccountId = document.getElementById('transferFromSelect').value;
+      const toAccountId = document.getElementById('transferToSelect').value;
+      const amount = Number(document.getElementById('transferAmount').value);
+
+      if (String(fromAccountId) === String(toAccountId)) {
+        window.showToast('يرجى اختيار حساب وجهة مختلف عن حساب المصدر', 'error');
+        return;
+      }
+      if (isNaN(amount) || amount <= 0) {
+        window.showToast('يرجى إدخال مبلغ تحويل صالح أكبر من صفر', 'error');
+        return;
+      }
+
+      const submitBtn = document.getElementById('accountTransferSubmitBtn');
+      const originalText = submitBtn.innerHTML;
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري التحويل...';
+
+      try {
+        const res = window.accountingEngine.transferBetweenAccounts({
+          fromAccountId,
+          toAccountId,
+          amount,
+          executor: window.authManager.getCurrentUser()?.name || 'المدير العام'
+        });
+
+        window.app.closeModal('accountTransferModal');
+        window.showToast(`تم تحويل ${amount.toLocaleString()} ريال من ${res.fromName} إلى ${res.toName} بنجاح!`, 'success');
+        if (typeof populateModalSelects === 'function') populateModalSelects();
+        window.app.renderCurrentView();
+      } catch (err) {
+        window.showToast(err.message || 'حدث خطأ أثناء تنفيذ التحويل', 'error');
       } finally {
         submitBtn.disabled = false;
         submitBtn.innerHTML = originalText;
@@ -1534,7 +1160,6 @@
       const state = window.accountingEngine.getState();
       if (accountType === 'cash') expected = state.accounts.cashBalance;
       else if (accountType === 'provider') expected = state.accounts.providerBalance;
-      else if (accountType === 'owner_private') expected = state.accounts.ownerPrivateBalance;
       else if (accountType === 'bank') {
         const b = state.accounts.bankAccounts.find(x => x.id === accountId);
         expected = b ? b.balance : 0;

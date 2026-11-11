@@ -1453,36 +1453,85 @@ body.dark-mode .btn-secondary:hover {
   background: var(--primary-hover);
 }
 
-/* خيارات الراديو الهادئة */
+/* خيارات الراديو العصرية */
 .radio-cards-group {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 10px;
   margin-bottom: 14px;
 }
 
 .radio-card-label {
-  border: 1px solid var(--border-card);
-  border-radius: var(--radius-sm);
-  padding: 12px;
+  position: relative;
+  border: 1.5px solid var(--border-card);
+  background: var(--bg-card);
+  border-radius: 10px;
+  padding: 12px 14px;
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 10px;
   font-size: 13px;
-  transition: all 0.15s;
+  font-weight: 600;
+  color: var(--text-body);
+  transition: all 0.18s ease;
+  user-select: none;
+}
+
+.radio-card-label input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.radio-card-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.radio-card-check {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--border-card);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.18s ease;
 }
 
 .radio-card-label:hover {
   background: var(--bg-subtle);
+  border-color: rgba(178, 4, 67, 0.35);
 }
 
-.radio-card-label.selected,
-.radio-card-label:has(input[type="radio"]:checked) {
+.radio-card-label:has(input[type="radio"]:checked),
+.radio-card-label.selected {
   border-color: var(--primary);
   background: var(--primary-light);
   color: var(--primary);
   font-weight: 700;
+  box-shadow: 0 2px 8px rgba(178, 4, 67, 0.12);
+}
+
+.radio-card-label:has(input[type="radio"]:checked) .radio-card-check,
+.radio-card-label.selected .radio-card-check {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+.radio-card-label:has(input[type="radio"]:checked) .radio-card-check::after,
+.radio-card-label.selected .radio-card-check::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
 }
 
 /* التنبيهات */
@@ -1917,4 +1966,328 @@ body.dark-mode .bank-select-card.selected {
   background: rgba(178, 4, 67, 0.15);
   border-color: var(--primary);
 }
+
+/* =========================================================
+   تعديل النسب وتحديث التطبيق (Rates & App Update Management)
+   ========================================================= */
+.rates-tabs-nav {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--border-color, #e2e8f0);
+  padding-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.rates-tab-btn {
+  background: var(--card-bg, #ffffff);
+  border: 1px solid var(--border-color, #e2e8f0);
+  padding: 10px 22px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-muted, #64748b);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rates-tab-btn:hover {
+  background: #f1f5f9;
+  color: var(--primary, #B20443);
+}
+
+.rates-tab-btn.active {
+  background: var(--primary, #B20443);
+  color: #ffffff;
+  border-color: var(--primary, #B20443);
+  box-shadow: 0 4px 14px rgba(178, 4, 67, 0.28);
+}
+
+.rates-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 16px;
+}
+
+.service-rate-card {
+  background: var(--card-bg, #ffffff);
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+}
+
+.service-rate-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(0,0,0,0.07);
+  border-color: #cbd5e1;
+}
+
+.service-logo-box {
+  width: 52px;
+  height: 52px;
+  min-width: 52px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  border: 1px solid rgba(0,0,0,0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+}
+
+.service-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.service-rate-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.service-rate-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-color, #0f172a);
+  margin-bottom: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.service-rate-sub {
+  font-size: 11px;
+  color: var(--text-muted, #64748b);
+  margin-bottom: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.service-rate-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.rate-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rate-input-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted, #64748b);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rate-input-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.rate-input-field {
+  width: 100%;
+  padding: 7px 10px 7px 32px;
+  font-size: 13px;
+  font-weight: 700;
+  border: 1px solid var(--border-color, #cbd5e1);
+  border-radius: 8px;
+  background: var(--input-bg, #f8fafc);
+  color: var(--text-color, #0f172a);
+  text-align: left;
+  direction: ltr;
+}
+
+.rate-input-field:focus {
+  outline: none;
+  border-color: var(--primary, #B20443);
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(178, 4, 67, 0.12);
+}
+
+.rate-unit-suffix {
+  position: absolute;
+  left: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted, #94a3b8);
+  pointer-events: none;
+}
+
+.vip-badge-tag {
+  color: #b45309;
+  background: #fef3c7;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* أرقام VIP كبسولات (Pills) */
+.vip-numbers-container {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.vip-number-pill {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  padding: 8px 14px;
+  border-radius: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e293b;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+  transition: all 0.2s;
+}
+
+.vip-number-pill:hover {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.vip-number-remove-btn {
+  background: #fee2e2;
+  color: #ef4444;
+  border: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  transition: background 0.2s, transform 0.2s;
+}
+
+.vip-number-remove-btn:hover {
+  background: #ef4444;
+  color: #ffffff;
+  transform: scale(1.1);
+}
+
+/* Switch Toggle لتحديث التطبيق */
+.switch-toggle-label {
+  position: relative;
+  display: inline-block;
+  width: 52px;
+  height: 28px;
+  cursor: pointer;
+}
+
+.switch-toggle-label input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.switch-slider {
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background-color: #cbd5e1;
+  transition: .3s;
+  border-radius: 34px;
+}
+
+.switch-slider:before {
+  position: absolute;
+  content: "";
+  height: 22px;
+  width: 22px;
+  left: 3px;
+  bottom: 3px;
+  background-color: white;
+  transition: .3s;
+  border-radius: 50%;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+}
+
+input:checked + .switch-slider {
+  background-color: var(--primary, #B20443);
+}
+
+input:checked + .switch-slider:before {
+  transform: translateX(24px);
+}
+
+/* Dark Mode Overrides */
+body.dark-mode .rates-tab-btn {
+  background: #1e293b;
+  border-color: #334155;
+  color: #94a3b8;
+}
+
+body.dark-mode .rates-tab-btn:hover {
+  background: #334155;
+  color: #ffffff;
+}
+
+body.dark-mode .rates-tab-btn.active {
+  background: var(--primary, #B20443);
+  color: #ffffff;
+  border-color: var(--primary, #B20443);
+}
+
+body.dark-mode .service-rate-card {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+body.dark-mode .service-logo-box {
+  background: #0f172a;
+  border-color: #334155;
+}
+
+body.dark-mode .service-rate-title {
+  color: #f8fafc;
+}
+
+body.dark-mode .rate-input-field {
+  background: #0f172a;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+body.dark-mode .rate-input-field:focus {
+  background: #1e293b;
+  border-color: var(--primary, #B20443);
+}
+
+body.dark-mode .vip-number-pill {
+  background: #0f172a;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+
+body.dark-mode .vip-number-pill:hover {
+  border-color: #f59e0b;
+  background: #1e293b;
+}
+
 

@@ -10,7 +10,7 @@ const DEFAULT_STATE = {
   users: [
     {
       id: 'usr-1',
-      name: 'المدير العام (القحوم)',
+      name: 'القحوم موبايل',
       phone: '771042329',
       password: '771042329mn', // بيانات الدخول المعتمدة
       role: 'super_admin',
@@ -32,14 +32,15 @@ const DEFAULT_STATE = {
 
   // 2. الحسابات المالية الرئيسية (مصفّرة بالكامل لبدء حقيقي)
   accounts: {
-    // الرصيد الخاص بمالك النظام
-    ownerPrivateBalance: 0.0,
-
     // إجمالي الكاش الفعلي
     cashBalance: 0.0,
 
     // رصيد المزود (يُجلب مباشرة وحياً من API Star Mobile)
     providerBalance: 0.0,
+
+    // قيم ملخصة من مستند finance_summary/summary لتقليل قراءات فايربيس
+    cachedCustomersTotal: 0.0,
+    cachedBanksTotal: 0.0,
 
     // تفاصيل وتكوين المزود
     providerConfig: {
@@ -60,10 +61,7 @@ const DEFAULT_STATE = {
   // 3. العملاء (فارغ لبدء حقيقي)
   customers: [],
 
-  // 4. دفتر الديون (فارغ لبدء حقيقي)
-  debts: [],
-
-  // 5. سجل العمليات المحاسبي (فارغ لبدء حقيقي)
+  // 4. سجل العمليات المحاسبي (فارغ لبدء حقيقي)
   transactions: [],
 
   // 6. سجل التسويات المالية (فارغ)
@@ -73,7 +71,7 @@ const DEFAULT_STATE = {
   auditLogs: [
     {
       id: 'AUD-START-001',
-      user: 'المدير العام (القحوم)',
+      user: 'القحوم موبايل',
       role: 'super_admin',
       action: 'system_initialized',
       actionTitle: 'بدء تشغيل النظام الفعلي الحي وتصفير الأرصدة',
@@ -119,7 +117,7 @@ class DataStore {
       'alqahoum_control_panel_store_clean_v1'
     ];
     legacyKeys.forEach(k => {
-      try { localStorage.removeItem(k); } catch(e) {}
+      try { localStorage.removeItem(k); } catch (e) { }
     });
 
     // فرض التهيئة النظيفة لبدء حقيقي
@@ -145,10 +143,14 @@ class DataStore {
           b => !['bank-1', 'bank-2', 'bank-3'].includes(b.id)
         );
       }
-      // استبعاد حساب مالك التطبيق (771042329) من العملاء نهائياً لأنه حساب الرصيد الخاص
-      if (parsed?.customers) {
-        parsed.customers = parsed.customers.filter(
-          c => String(c.phone).trim() !== '771042329' && String(c.accountNumber).trim() !== '771042329'
+      // استبعاد مستند history الموحد وسندات البنوك/الكاش الوهمية المخزنة محلياً
+      if (Array.isArray(parsed?.transactions)) {
+        const hiddenInternalTypes = new Set([
+          'bank_operation', 'bank_deposit', 'bank_withdraw',
+          'cash_deposit', 'cash_withdraw', 'account_transfer'
+        ]);
+        parsed.transactions = parsed.transactions.filter(
+          t => String(t?.id) !== 'history' && String(t?.trxId) !== 'history' && !hiddenInternalTypes.has(t?.type)
         );
       }
       return parsed;

@@ -10,6 +10,9 @@ class AppController {
     this.firebase = window.firebaseService;
     this.currentView = 'dashboard';
     this.chartInstance = null;
+    this.liveRecentTransactions = [];
+    this._recentTrxLoadedOnce = false;
+    this._recentTrxPromise = null;
     this.init();
   }
 
@@ -22,14 +25,66 @@ class AppController {
 
   async autoSyncLiveServices() {
     try {
-      // مزامنة رصيد المزود (Star Mobile API) + مزامنة العملاء والعمليات (Firebase Firestore)
-      const p1 = this.provider ? this.provider.queryBalance().catch(e => null) : Promise.resolve();
-      const p2 = this.firebase ? this.firebase.syncAll().catch(e => null) : Promise.resolve();
+      // مزامنة رصيد المزود + الملخص المالي + العملاء والبنوك الحية لمنع أي تضارب أو وميض في الأرقام
+      const p1 = this.provider ? this.provider.queryBalance().catch(() => null) : Promise.resolve(null);
+      const p2 = this.firebase ? this.firebase.fetchFinanceSummary().catch(() => null) : Promise.resolve(null);
+      const p3 = this.firebase ? this.firebase.fetchCustomers(true).catch(() => null) : Promise.resolve(null);
+      const p4 = this.firebase ? this.firebase.fetchBankAccounts().catch(() => null) : Promise.resolve(null);
 
-      await Promise.allSettled([p1, p2]);
+      const [provRes, summaryRes, liveCustomers, liveBanks] = await Promise.all([p1, p2, p3, p4]);
 
-      // تحديث العرض الحالي
-      this.navigate(this.currentView);
+      if (this.firebase) {
+        if (!summaryRes || !summaryRes.exists) {
+          await this.firebase.syncAll(true).catch(() => null);
+        } else {
+          const st = this.engine.getState();
+          let needsSummaryHeal = false;
+
+          if (Array.isArray(liveCustomers)) {
+            st.customers = liveCustomers;
+            const liveCustTotal = liveCustomers.reduce((sum, c) => sum + (Number(c.balance) || 0), 0);
+            st.accounts.cachedCustomersTotal = liveCustTotal;
+            st.accounts.useRemoteSummaryCustomers = false;
+            if (Math.abs(liveCustTotal - Number(summaryRes.customersTotal || 0)) > 0.001) {
+              needsSummaryHeal = true;
+            }
+          }
+
+          if (Array.isArray(liveBanks)) {
+            st.accounts.bankAccounts = liveBanks;
+            const liveBanksTotal = liveBanks.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
+            st.accounts.cachedBanksTotal = liveBanksTotal;
+            st.accounts.useRemoteSummaryBanks = false;
+            this._banksSyncedInSession = true;
+            if (Math.abs(liveBanksTotal - Number(summaryRes.banksTotal || 0)) > 0.001) {
+              needsSummaryHeal = true;
+            }
+          }
+
+          if (Array.isArray(liveCustomers) || Array.isArray(liveBanks)) {
+            st.accounts.useRemoteTotalGeneral = false;
+            this.engine.saveState(st);
+          }
+
+          if (provRes && provRes.success && Math.abs(Number(provRes.balance) - Number(summaryRes.providerBalance || 0)) > 0.001) {
+            needsSummaryHeal = true;
+          }
+
+          if (needsSummaryHeal) {
+            const overrides = {};
+            if (provRes && provRes.success) overrides.providerBalance = provRes.balance;
+            await this.firebase.saveFinanceSummary(overrides).catch(() => null);
+          }
+        }
+      }
+
+      // تحديث العرض الحالي دون إعادة تشغيل طلب العملاء إذا كان قيد العرض بالفعل
+      if (this.currentView === 'customers' || this.currentView === 'customer-balances') {
+        const pageContent = document.getElementById('pageContentContainer');
+        if (pageContent) pageContent.innerHTML = this.renderCustomersView();
+      } else {
+        this.navigate(this.currentView);
+      }
     } catch (e) {
       console.warn('Auto sync live services failed:', e);
     }
@@ -39,7 +94,7 @@ class AppController {
     const btn = document.getElementById('firebaseSyncBtn');
     if (btn) btn.innerHTML = '<i class="fa-solid fa-arrows-rotate fa-spin"></i> جاري الجلب...';
     try {
-      const res = await this.firebase.syncAll();
+      const res = await this.firebase.syncAll(true);
       if (!silent) {
         alert(`تم جلب بيانات فايربيس الحية بنجاح!\nعدد العملاء: ${res.customersCount}\nإجمالي رصيد العملاء: ${Number(res.totalCustomerBalance).toLocaleString()} ريال\nعدد عمليات المستخدمين: ${res.transactionsCount}`);
       }
@@ -57,11 +112,15 @@ class AppController {
   }
 
   formatTime(date = new Date()) {
+    if (window.yemenTime) {
+      return window.yemenTime.formatTime(date);
+    }
     const d = (date instanceof Date) ? date : new Date(date);
+    const y = new Date(d.getTime() + 3 * 3600000);
     const pad = (n) => String(n).padStart(2, '0');
-    let hours = d.getHours();
-    const minutes = pad(d.getMinutes());
-    const seconds = pad(d.getSeconds());
+    let hours = y.getUTCHours();
+    const minutes = pad(y.getUTCMinutes());
+    const seconds = pad(y.getUTCSeconds());
     const ampm = hours >= 12 ? 'PM' : 'AM';
     hours = hours % 12 || 12;
     return `${pad(hours)}:${minutes}:${seconds} ${ampm}`;
@@ -216,25 +275,36 @@ class AppController {
       case 'dashboard':
         pageContent.innerHTML = this.renderDashboardView();
         this.initDashboardCharts();
+        this.loadDashboardRecentTransactions();
         break;
       case 'customers':
       case 'customer-balances':
         pageContent.innerHTML = this.renderCustomersView();
-        break;
-      case 'private-balance':
-        pageContent.innerHTML = this.renderPrivateBalanceView();
+        this.loadCustomersLiveStats();
         break;
       case 'banks':
         pageContent.innerHTML = this.renderBanksView();
+        if (this.firebase && !this._banksSyncedInSession) {
+          this._banksSyncedInSession = true;
+          this.firebase.fetchBankAccounts().then(banks => {
+            if (Array.isArray(banks)) {
+              const st = this.engine.getState();
+              st.accounts.bankAccounts = banks;
+              st.accounts.cachedBanksTotal = banks.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
+              st.accounts.useRemoteSummaryBanks = false;
+              this.engine.saveState(st);
+              if (this.currentView === 'banks') {
+                pageContent.innerHTML = this.renderBanksView();
+              }
+            }
+          }).catch(() => {});
+        }
         break;
       case 'cash':
         pageContent.innerHTML = this.renderCashView();
         break;
       case 'provider':
         pageContent.innerHTML = this.renderProviderView();
-        break;
-      case 'debts':
-        pageContent.innerHTML = this.renderDebtsView();
         break;
       case 'transactions':
         this.navigate('customers');
@@ -257,9 +327,15 @@ class AppController {
       case 'notifications':
         this.renderNotificationsView();
         break;
+      case 'rates-and-update':
+      case 'rates':
+      case 'app-config':
+        this.renderRatesAndUpdateView();
+        break;
       default:
         pageContent.innerHTML = this.renderDashboardView();
         this.initDashboardCharts();
+        this.loadDashboardRecentTransactions();
     }
   }
 
@@ -355,7 +431,6 @@ class AppController {
     const audit = this.engine.getCustomersBalanceAudit();
     const state = this.engine.getState();
     const config = this.provider.getConfig();
-    const recentTrx = (state.transactions || []).slice(0, 7);
 
     return `
       <div class="page-header">
@@ -463,48 +538,133 @@ class AppController {
         </div>
       </div>
 
-      <!-- جدول آخر العمليات المالية -->
+      <!-- جدول آخر 10 عمليات للعملاء (تصميم مطابق لكشف حساب العميل مباشرة من فايرستور) -->
       <div class="content-box">
         <div class="box-title-row">
-          <h3><i class="fa-solid fa-receipt" style="color:var(--primary); margin-left:8px;"></i> آخر العمليات المالية المسجلة</h3>
+          <h3><i class="fa-solid fa-receipt" style="color:var(--primary); margin-left:8px;"></i> آخر 10 عمليات للعملاء</h3>
           <a class="box-action-link" onclick="app.navigate('transactions')">عرض سجل كل العمليات <i class="fa-solid fa-arrow-left"></i></a>
         </div>
-        <div class="table-responsive">
-          <table class="finance-table">
+        <div class="table-responsive" style="border:1px solid var(--border-light); border-radius:var(--radius-sm);">
+          <table class="finance-table" style="margin:0; font-size:12.5px; width:100%;">
             <thead>
               <tr>
-                <th>رقم العملية</th>
-                <th>نوع الحركة</th>
-                <th>التاريخ</th>
+                <th>التاريخ والوقت</th>
+                <th>العميل</th>
+                <th>نوع العملية</th>
                 <th>المبلغ</th>
-                <th>المصدر</th>
-                <th>الوجهة</th>
-                <th>المنفذ</th>
-                <th>الإجراء</th>
+                <th>الرصيد الحالي</th>
+                <th>الحالة</th>
+                <th>البيان / الوجهة</th>
+                <th>رقم العملية</th>
+                <th>رقم الجوال</th>
               </tr>
             </thead>
-            <tbody>
-              ${recentTrx.map(t => `
-                <tr>
-                  <td><strong style="color:var(--primary);">${t.trxId}</strong></td>
-                  <td><span class="trx-badge ${t.type.includes('recharge') ? 'recharge' : t.type.includes('debt') ? 'debt' : 'deposit'}">${t.typeName}</span></td>
-                  <td style="font-size:12px; color:var(--text-muted);">${t.date}</td>
-                  <td class="trx-amount-cell ${t.amount >= 0 ? 'positive' : 'negative'}">${Number(t.amount).toLocaleString()} ريال</td>
-                  <td>${t.sourceName}</td>
-                  <td><strong>${t.destinationName}</strong></td>
-                  <td style="font-size:12px;">${t.executor}</td>
-                  <td>
-                    <button class="btn-bank-action" style="padding:4px 8px;" onclick="app.showTransactionReceipt('${t.trxId}')">
-                      <i class="fa-solid fa-eye"></i> التفاصيل
-                    </button>
-                  </td>
-                </tr>
-              `).join('')}
+            <tbody id="dashboardRecentTrxBody">
+              ${this._recentTrxLoadedOnce
+                ? this.renderStatementTableRows(this.liveRecentTransactions, { showCustomer: true, emptyText: 'لا توجد عمليات مسجلة في فايرستور حالياً' })
+                : '<tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:24px;"><i class="fa-solid fa-spinner fa-spin" style="margin-left:6px;"></i> جاري جلب آخر 10 عمليات من فايرستور...</td></tr>'}
             </tbody>
           </table>
         </div>
       </div>
     `;
+  }
+
+  getOperationStatusKey(op) {
+    const s = String(op?.status || '').toLowerCase().trim();
+    if (s === 'pending') return 'pending';
+    if (s === 'failed' || s === 'error') return 'failed';
+    if (s === 'cancelled' || s === 'canceled' || s === 'rejected') return 'cancelled';
+    return 'completed';
+  }
+
+  renderStatementTableRows(ops = [], { showCustomer = false, customerUid = '', emptyText = 'لا توجد أي حركات مسجلة' } = {}) {
+    const colCount = showCustomer ? 9 : 8;
+    if (!ops || ops.length === 0) {
+      return `<tr><td colspan="${colCount}" style="text-align:center; color:var(--text-muted); padding:28px;">${emptyText}</td></tr>`;
+    }
+    return ops.map(op => {
+      const statusKey = this.getOperationStatusKey(op);
+      const isDebit = op.direction === 'debit' || op.type === 'customer_withdraw';
+      const opId = String(op.id || op.trxId || '').replace(/'/g, "\\'");
+      const opUid = String(op.customerId || customerUid || '').replace(/'/g, "\\'");
+
+      let amountColor = 'var(--text-muted)';
+      let amountPrefix = '';
+      if (statusKey === 'completed') {
+        amountColor = isDebit ? 'var(--danger-text)' : 'var(--success-text)';
+        amountPrefix = isDebit ? '-' : '+';
+      } else if (statusKey === 'pending') {
+        amountColor = '#f59e0b';
+        amountPrefix = isDebit ? '-' : '+';
+      }
+
+      let statusHtml = '<span style="color:#10b981; font-weight:700;">ناجحة</span>';
+      if (statusKey === 'failed') {
+        statusHtml = '<span style="color:#ef4444; font-weight:700;">فاشلة</span>';
+      } else if (statusKey === 'cancelled') {
+        statusHtml = '<span style="color:var(--text-muted); font-weight:700;">ملغاة</span>';
+      } else if (statusKey === 'pending') {
+        statusHtml = `
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <span style="color:#f59e0b; font-weight:700;">قيد الانتظار</span>
+            <button class="btn-bank-action" style="color:#10b981; border-color:rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); padding:3px 8px; font-size:11px;" onclick="app.approvePendingDeposit('${opUid}', '${opId}')">
+              موافق
+            </button>
+            <button class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.4); background:rgba(239,68,68,0.08); padding:3px 8px; font-size:11px;" onclick="app.rejectPendingDeposit('${opUid}', '${opId}')">
+              إلغاء
+            </button>
+          </div>
+        `;
+      }
+
+      const currentBalVal = Number(op.sourceBalanceAfter !== undefined ? op.sourceBalanceAfter : (op.sourceBalanceBefore || 0));
+      const cleanCustName = String(op.customerName || op.sourceName || '—').replace(/^العميل:\s*/, '').trim() || '—';
+
+      return `
+        <tr>
+          <td style="font-size:11px; white-space:nowrap;">${op.date || '—'}</td>
+          ${showCustomer ? `<td style="white-space:nowrap; font-weight:700; color:var(--text-main);">${cleanCustName}</td>` : ''}
+          <td style="white-space:normal; font-weight:700; color:var(--text-main);">${op.typeName || '—'}</td>
+          <td style="font-weight:800; white-space:nowrap; color:${amountColor};">
+            ${amountPrefix}${Number(op.amount || 0).toLocaleString()} ريال
+          </td>
+          <td style="font-size:11.5px; font-weight:700; white-space:nowrap;">${currentBalVal.toLocaleString()}</td>
+          <td style="font-size:11.5px; white-space:nowrap;">${statusHtml}</td>
+          <td style="font-size:11.5px; white-space:normal; word-break:break-word; min-width:200px;">${op.destinationName || op.notes || '—'}</td>
+          <td style="font-family:monospace; font-size:11px; color:var(--text-muted); white-space:nowrap;">${op.trxId || op.id || '—'}</td>
+          <td style="font-family:monospace; font-size:11px; color:var(--text-main); white-space:nowrap;">${op.targetPhone || '—'}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  async loadDashboardRecentTransactions() {
+    if (!this.firebase) return;
+    if (!this._recentTrxPromise) {
+      this._recentTrxPromise = this.firebase.fetchLiveRecentTransactions(10)
+        .finally(() => {
+          this._recentTrxPromise = null;
+        });
+    }
+    try {
+      const recent = await this._recentTrxPromise;
+      this.liveRecentTransactions = Array.isArray(recent) ? recent : [];
+      this._recentTrxLoadedOnce = true;
+      const tbody = document.getElementById('dashboardRecentTrxBody');
+      if (tbody && this.currentView === 'dashboard') {
+        tbody.innerHTML = this.renderStatementTableRows(this.liveRecentTransactions, {
+          showCustomer: true,
+          emptyText: 'لا توجد عمليات مسجلة في فايرستور حالياً'
+        });
+      }
+    } catch (e) {
+      console.warn('Could not load recent transactions from Firestore:', e);
+      const tbody = document.getElementById('dashboardRecentTrxBody');
+      if (tbody && this.currentView === 'dashboard' && !this._recentTrxLoadedOnce) {
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; color:var(--danger-text); padding:24px;">تعذر جلب آخر العمليات من فايرستور</td></tr>';
+      }
+    }
   }
 
   initDashboardCharts() {
@@ -525,8 +685,7 @@ class AppController {
           'أرصدة العملاء',
           'رصيد المزود',
           'الكاش',
-          'الحسابات البنكية',
-          'إجمالي الديون'
+          'الحسابات البنكية'
         ],
         datasets: [
           {
@@ -535,15 +694,13 @@ class AppController {
               summary.customersTotal,
               summary.provider,
               summary.cash,
-              summary.banks,
-              summary.totalDebts
+              summary.banks
             ],
             backgroundColor: [
               '#B20443', // أرصدة العملاء
               '#0284C7', // المزود
               '#10B981', // الكاش
-              '#8B5CF6', // البنوك
-              '#F59E0B'  // الديون
+              '#8B5CF6'  // البنوك
             ],
             borderRadius: 8,
             borderSkipped: false
@@ -586,6 +743,39 @@ class AppController {
     });
   }
 
+  async loadCustomersLiveStats() {
+    if (!this.firebase) return;
+    if (!this._customersStatsPromise) {
+      this._customersStatsPromise = (async () => {
+        const customers = await this.firebase.fetchCustomers(true);
+        if (!Array.isArray(customers)) return null;
+        await this.firebase.fetchTransactions(customers);
+        const st = this.engine.getState();
+        const prevTotal = Number(st.accounts.cachedCustomersTotal || 0);
+        const newTotal = customers.reduce((sum, c) => sum + (Number(c.balance) || 0), 0);
+        st.customers = customers;
+        st.accounts.cachedCustomersTotal = newTotal;
+        st.accounts.useRemoteSummaryCustomers = false;
+        this.engine.saveState(st);
+        if (Math.abs(newTotal - prevTotal) > 0.001) {
+          this.firebase.saveFinanceSummary({ customersTotal: newTotal }).catch(() => null);
+        }
+        return customers;
+      })().finally(() => {
+        this._customersStatsPromise = null;
+      });
+    }
+    try {
+      const customers = await this._customersStatsPromise;
+      if (customers && (this.currentView === 'customers' || this.currentView === 'customer-balances')) {
+        const pageContent = document.getElementById('pageContentContainer');
+        if (pageContent) pageContent.innerHTML = this.renderCustomersView();
+      }
+    } catch (e) {
+      console.warn('Could not load live customer stats:', e);
+    }
+  }
+
   // ========================================================
   // 2. صفحة العملاء وتفاصيل كشف الحساب
   // ========================================================
@@ -609,9 +799,6 @@ class AppController {
             <h4>إجمالي أرصدة العملاء: ${audit.calculatedSum.toLocaleString()} ريال</h4>
           </div>
         </div>
-        <div>
-          <span class="status-pill active">الحالة: متطابق ومحدث آلياً</span>
-        </div>
       </div>
 
       <div class="content-box">
@@ -633,7 +820,6 @@ class AppController {
                 <th>رقم الهاتف</th>
                 <th>رقم الحساب</th>
                 <th>الرصيد الحالي</th>
-                <th>الدين الحالي</th>
                 <th>إجمالي الإيداعات</th>
                 <th>إجمالي العمليات</th>
                 <th>آخر حركة</th>
@@ -650,13 +836,18 @@ class AppController {
                   <td style="font-family:monospace; font-weight:700;">${c.phone}</td>
                   <td><span class="tag-pill">${c.accountNumber}</span></td>
                   <td class="trx-amount-cell positive">${Number(c.balance).toLocaleString()} ريال</td>
-                  <td class="trx-amount-cell ${c.debt > 0 ? 'negative' : ''}">
-                    ${c.debt > 0 ? `${Number(c.debt).toLocaleString()} ريال` : '<span style="color:var(--text-muted); font-size:12px;">لا يوجد دين</span>'}
-                  </td>
                   <td>${Number(c.totalDeposits || 0).toLocaleString()} ريال</td>
                   <td><span class="tag-pill">${c.totalOperations || 0} عملية</span></td>
-                  <td style="font-size:11.5px; color:var(--text-muted);">${c.lastOperationAt || '—'}</td>
-                  <td><span class="status-pill ${c.status === 'active' ? 'active' : 'pending'}">${c.status === 'active' ? 'نشط' : 'معلق'}</span></td>
+                  <td style="font-size:11.5px; color:var(--text-muted);">
+                    ${c.lastOperationName
+                      ? `<div style="font-weight:700; color:var(--text-main);">${c.lastOperationName}</div>${c.lastOperationAt ? `<div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;">${c.lastOperationAt}</div>` : ''}`
+                      : (c.lastOperationAt || '—')}
+                  </td>
+                  <td>
+                    ${(c.status === 'suspended' || c.isSuspended)
+                      ? `<span class="status-pill" style="background:rgba(239,68,68,0.12); color:#dc2626; border:1px solid rgba(239,68,68,0.3);">موقوف</span>`
+                      : `<span class="status-pill active">نشط</span>`}
+                  </td>
                   <td onclick="event.stopPropagation();">
                     <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                       <button class="btn-bank-action" onclick="event.stopPropagation(); app.showCustomerDetails('${c.id}')" title="كشف الحساب والعمليات">
@@ -668,6 +859,13 @@ class AppController {
                       <button class="btn-bank-action" style="color:#d97706; border-color:rgba(217,119,6,0.35); background:rgba(217,119,6,0.08);" onclick="event.stopPropagation(); app.openWithdrawForCustomer('${c.id}')" title="سحب من رصيد العميل">
                         <i class="fa-solid fa-hand-holding-dollar"></i> سحب
                       </button>
+                      ${(c.status === 'suspended' || c.isSuspended)
+                        ? `<button class="btn-bank-action" style="color:#059669; border-color:rgba(5,150,105,0.35); background:rgba(5,150,105,0.08);" onclick="event.stopPropagation(); app.toggleCustomerSuspendConfirm('${c.id}', false)" title="إعادة تفعيل الحساب داخل التطبيق">
+                            <i class="fa-solid fa-circle-check"></i> تفعيل
+                          </button>`
+                        : `<button class="btn-bank-action" style="color:#ea580c; border-color:rgba(234,88,12,0.35); background:rgba(234,88,12,0.08);" onclick="event.stopPropagation(); app.toggleCustomerSuspendConfirm('${c.id}', true)" title="توقيف الحساب ومنعه من تنفيذ أي عملية داخل التطبيق">
+                            <i class="fa-solid fa-ban"></i> توقيف
+                          </button>`}
                       <button class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.35); background:rgba(239,68,68,0.08);" onclick="event.stopPropagation(); app.deleteCustomerConfirm('${c.id}')" title="حذف العميل وعملياته نهائياً من قاعدة البيانات">
                         <i class="fa-solid fa-trash-can"></i> حذف
                       </button>
@@ -720,13 +918,18 @@ class AppController {
 
     if (liveResult.customer) {
       customer = liveResult.customer;
-      // تحديث رصيد العميل المحلي ليتطابق مع القيمة الحية من فايربيس
+      // تحديث رصيد وإحصائيات العميل المحلي ليتطابق مع القيمة الحية من فايربيس
       const cIndex = (state.customers || []).findIndex(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
       if (cIndex !== -1) {
         state.customers[cIndex].balance = customer.balance;
-        state.customers[cIndex].debt = customer.debt;
-        if (liveResult.transactions) {
-          state.customers[cIndex].totalOperations = liveResult.transactions.length;
+        if (Array.isArray(liveResult.transactions)) {
+          const cleanOps = liveResult.transactions.filter(o => String(o.id) !== 'history' && String(o.trxId) !== 'history');
+          state.customers[cIndex].totalOperations = cleanOps.length;
+          state.customers[cIndex].totalDeposits = cleanOps
+            .filter(o => this.getOperationStatusKey(o) === 'completed' && (o.direction === 'credit' || o.type === 'customer_deposit'))
+            .reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
+          state.customers[cIndex].lastOperationName = cleanOps[0]?.typeName || '';
+          state.customers[cIndex].lastOperationAt = cleanOps[0]?.date || '';
         }
         this.engine.saveState(state);
       }
@@ -742,26 +945,26 @@ class AppController {
       return;
     }
 
-    const ops = liveResult.transactions || [];
+    const ops = (liveResult.transactions || []).filter(o => String(o.id) !== 'history' && String(o.trxId) !== 'history');
     const totalOps = ops.length;
-    const totalDeposits = ops.filter(o => o.direction === 'credit' || o.type === 'customer_deposit').reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
-    const totalWithdrawals = ops.filter(o => o.direction === 'debit' || o.type === 'customer_withdraw').reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
+    const totalDeposits = ops
+      .filter(o => this.getOperationStatusKey(o) === 'completed' && (o.direction === 'credit' || o.type === 'customer_deposit'))
+      .reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
+    const totalWithdrawals = ops
+      .filter(o => this.getOperationStatusKey(o) === 'completed' && (o.direction === 'debit' || o.type === 'customer_withdraw'))
+      .reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
 
     const modalContent = `
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; padding-bottom:14px; border-bottom:1px solid var(--border-light); flex-wrap:wrap; gap:12px;">
         <div>
           <div style="display:flex; align-items:center; gap:8px;">
             <h2 style="font-size:18px; font-weight:800; color:var(--text-main); margin:0;">${customer.name}</h2>
-            <span style="display:inline-flex; align-items:center; gap:4px; font-size:11px; padding:2px 8px; border-radius:12px; background:rgba(16,185,129,0.12); color:#059669; font-weight:700;">
-              <span style="width:6px; height:6px; background:#10b981; border-radius:50%;"></span> مباشر من فايربيس
-            </span>
           </div>
           <span style="font-size:12px; color:var(--text-muted); margin-top:4px; display:inline-block;">رقم الجوال: <strong>${customer.phone || '—'}</strong> | حساب رقم: <strong>${customer.accountNumber || '—'}</strong></span>
         </div>
         <div style="text-align:left;">
-          <div style="font-size:11px; color:var(--text-muted);">الرصيد المباشر الحالي</div>
+          <div style="font-size:11px; color:var(--text-muted);">الرصيد الحالي</div>
           <div style="font-size:22px; font-weight:900; color:var(--primary);">${Number(customer.balance || 0).toLocaleString()} ريال</div>
-          ${customer.debt > 0 ? `<div style="font-size:12px; color:var(--danger-text); font-weight:700;">الدين المستحق: ${Number(customer.debt).toLocaleString()} ريال</div>` : ''}
         </div>
       </div>
 
@@ -782,10 +985,10 @@ class AppController {
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
         <h3 style="font-size:14px; font-weight:800; margin:0;">
-          سجل كشف الحساب المباشر (${ops.length})
+          سجل كشف الحساب (${ops.length})
         </h3>
         <div style="display:flex; gap:8px;">
-          <button class="btn-bank-action" style="color:var(--text-muted);" onclick="app.showCustomerDetails('${customer.id || targetUid}')" title="تحديث العمليات فورياً من فايربيس">
+          <button class="btn-bank-action" style="color:var(--text-muted);" onclick="app.showCustomerDetails('${customer.id || targetUid}')" title="تحديث العمليات">
             <i class="fa-solid fa-rotate"></i> تحديث
           </button>
           <button class="btn-bank-action" style="color:var(--primary);" onclick="app.closeModal('customerDetailModal'); app.openRechargeForCustomer('${customer.id || targetUid}')">
@@ -797,41 +1000,22 @@ class AppController {
         </div>
       </div>
 
-      <div class="table-responsive" style="max-height:340px; overflow-y:auto; border:1px solid var(--border-light); border-radius:var(--radius-sm);">
-        <table class="finance-table" style="margin:0; font-size:12.5px;">
+      <div class="table-responsive" style="max-height:440px; overflow-y:auto; border:1px solid var(--border-light); border-radius:var(--radius-sm);">
+        <table class="finance-table" style="margin:0; font-size:12.5px; width:100%;">
           <thead style="position:sticky; top:0; background:var(--bg-card); z-index:2;">
             <tr>
               <th>التاريخ والوقت</th>
               <th>نوع العملية</th>
               <th>المبلغ</th>
-              <th>الرصيد قبل</th>
-              <th>الرصيد بعد</th>
+              <th>الرصيد الحالي</th>
+              <th>الحالة</th>
               <th>البيان / الوجهة</th>
-              <th>رقم الإيصال / المرجع</th>
+              <th>رقم العملية</th>
+              <th>رقم الجوال</th>
             </tr>
           </thead>
           <tbody>
-            ${ops.length === 0 ? '<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:28px;">لا توجد أي حركات مسجلة لهذا العميل</td></tr>' : ''}
-            ${ops.map(op => {
-              const isNegative = op.direction === 'debit' || op.type === 'customer_withdraw';
-              return `
-                <tr>
-                  <td style="font-size:11px; white-space:nowrap;">${op.date || '—'}</td>
-                  <td>
-                    <span class="trx-badge ${isNegative ? 'service' : 'recharge'}">
-                      ${op.typeName}
-                    </span>
-                  </td>
-                  <td class="trx-amount-cell ${isNegative ? 'negative' : 'positive'}" style="font-weight:800;">
-                    ${isNegative ? '-' : '+'}${Number(op.amount).toLocaleString()} ريال
-                  </td>
-                  <td style="font-size:11.5px;">${Number(op.sourceBalanceBefore || 0).toLocaleString()}</td>
-                  <td style="font-size:11.5px; font-weight:700;">${Number(op.sourceBalanceAfter || 0).toLocaleString()}</td>
-                  <td style="font-size:11.5px;">${op.destinationName || op.notes || '—'}</td>
-                  <td style="font-family:monospace; font-size:11px; color:var(--text-muted);">${op.receiptNumber || op.trxId || '—'}</td>
-                </tr>
-              `;
-            }).join('')}
+            ${this.renderStatementTableRows(ops, { showCustomer: false, customerUid: targetUid, emptyText: 'لا توجد أي حركات مسجلة لهذا العميل' })}
           </tbody>
         </table>
       </div>
@@ -840,12 +1024,58 @@ class AppController {
     document.getElementById('customerDetailModalBody').innerHTML = modalContent;
   }
 
+  async approvePendingDeposit(uid, opId) {
+    const ok = await window.showAppConfirm('هل تريد الموافقة على طلب التغذية وإضافة المبلغ إلى رصيد العميل ورصيد البنك؟', 'تأكيد الموافقة');
+    if (!ok) return;
+    try {
+      const res = await this.firebase.approvePendingDeposit(uid, opId);
+      this.liveRecentTransactions = [];
+      this._recentTrxLoadedOnce = false;
+      const bankNote = res.bankName ? ` وإضافته لرصيد ${res.bankName}` : '';
+      window.showToast(`تمت الموافقة وإضافة ${Number(res.amount).toLocaleString()} ريال لرصيد العميل${bankNote}.`, 'success');
+      if (typeof populateModalSelects === 'function') populateModalSelects();
+      const modalOpen = document.getElementById('customerDetailModal')?.classList.contains('active');
+      if (modalOpen) {
+        await this.showCustomerDetails(uid);
+      }
+      if (this.currentView === 'customers' || this.currentView === 'dashboard' || this.currentView === 'banks') {
+        this.navigate(this.currentView);
+      }
+    } catch (err) {
+      window.showToast(err.message || 'تعذر تنفيذ الموافقة', 'error');
+    }
+  }
+
+  async rejectPendingDeposit(uid, opId) {
+    const ok = await window.showAppConfirm('هل أنت متأكد من إلغاء طلب التغذية هذا دون إضافة أي رصيد؟', 'تأكيد الإلغاء', 'danger');
+    if (!ok) return;
+    try {
+      await this.firebase.rejectPendingDeposit(uid, opId);
+      this.liveRecentTransactions = [];
+      this._recentTrxLoadedOnce = false;
+      window.showToast('تم إلغاء طلب التغذية.', 'warning');
+      const modalOpen = document.getElementById('customerDetailModal')?.classList.contains('active');
+      if (modalOpen) {
+        await this.showCustomerDetails(uid);
+      }
+      if (this.currentView === 'customers' || this.currentView === 'dashboard' || this.currentView === 'banks') {
+        this.navigate(this.currentView);
+      }
+    } catch (err) {
+      window.showToast(err.message || 'تعذر إلغاء الطلب', 'error');
+    }
+  }
+
   // فتح نافذة سحب رصيد لعميل معين
   openWithdrawForCustomer(customerId) {
     const state = this.engine.getState();
     const customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
     if (!customer) {
       alert('العميل غير موجود!');
+      return;
+    }
+    if (customer.isSuspended || customer.status === 'suspended') {
+      window.showToast('هذا الحساب موقوف حالياً. قم بالضغط على "تفعيل" أولاً قبل إجراء أي عملية سحب.', 'warning');
       return;
     }
 
@@ -874,17 +1104,59 @@ class AppController {
 
   // فتح نافذة شحن رصيد لعميل معين
   openRechargeForCustomer(customerId) {
+    const state = this.engine.getState();
+    const customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
+    if (customer && (customer.isSuspended || customer.status === 'suspended')) {
+      window.showToast('هذا الحساب موقوف حالياً. قم بالضغط على "تفعيل" أولاً قبل شحن رصيده.', 'warning');
+      return;
+    }
     if (typeof populateModalSelects === 'function') populateModalSelects();
     const select = document.getElementById('rechargeCustomerSelect');
-    if (select) {
+    if (select && customerId) {
       select.value = customerId;
     }
     const amtInput = document.getElementById('rechargeAmount');
     if (amtInput) amtInput.value = '';
-    const notesInput = document.getElementById('rechargeNotes');
-    if (notesInput) notesInput.value = '';
+    const receiptInput = document.getElementById('rechargeReceiptNumber');
+    if (receiptInput) receiptInput.value = '';
+    const cashRadio = document.querySelector('input[name="rechargePayMethod"][value="cash"]');
+    if (cashRadio) cashRadio.checked = true;
+    if (typeof toggleRechargeBankSelect === 'function') toggleRechargeBankSelect('cash');
 
     this.openModal('rechargeModal');
+  }
+
+  // توقيف أو إعادة تفعيل حساب العميل من العمليات داخل التطبيق
+  async toggleCustomerSuspendConfirm(customerId, suspend = true) {
+    const state = this.engine.getState();
+    const customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
+    if (!customer) {
+      alert('العميل غير موجود!');
+      return;
+    }
+
+    const isSuspend = Boolean(suspend);
+    const title = isSuspend ? 'توقيف حساب العميل' : 'إعادة تفعيل حساب العميل';
+    const confirmMsg = isSuspend
+      ? `هل أنت متأكد من توقيف حساب العميل "${customer.name}"؟\n\nرقم الحساب: ${customer.accountNumber || '—'}\n\nسيتم منعه فوراً من تنفيذ أي عملية سداد أو شحن أو تحويل أو سحب داخل التطبيق، وتعطيل تسجيل دخوله، دون حذف بياناته أو رصيده.`
+      : `هل تريد إعادة تفعيل حساب العميل "${customer.name}"؟\n\nسيتمكن العميل مجدداً من تسجيل الدخول وتنفيذ كافة العمليات داخل التطبيق.`;
+
+    const ok = await window.showAppConfirm(confirmMsg, title, isSuspend ? 'danger' : 'primary');
+    if (!ok) return;
+
+    try {
+      const res = await this.firebase.setCustomerSuspension(customer.id || customer.uid, isSuspend);
+      const authMsg = res.authUpdated ? ' وAuthentication' : '';
+      window.showToast(
+        isSuspend
+          ? `تم توقيف حساب "${res.customerName}" فوراً في فايرستور${authMsg}!`
+          : `تم إعادة تفعيل حساب "${res.customerName}" في فايرستور${authMsg} بنجاح!`,
+        isSuspend ? 'warning' : 'success'
+      );
+      this.navigate(this.currentView);
+    } catch (err) {
+      window.showToast(`تعذر تحديث حالة الحساب: ${err.message}`, 'error');
+    }
   }
 
   // حذف عميل بالكامل مع كافة عملياته مباشرة من فايربيس
@@ -896,126 +1168,26 @@ class AppController {
       return;
     }
 
-    const confirmMsg = `هل أنت متأكد من حذف العميل "${customer.name}" نهائياً؟\n\nرقم الحساب: ${customer.accountNumber || '—'}\nالرصيد الحالي: ${Number(customer.balance || 0).toLocaleString()} ريال\n\nسيتم حذفه وحذف كافة وثائق عملياته نهائياً ومباشرة من قاعدة بيانات فايربيس ومن لوحة التحكم. لا يمكن التراجع عن هذا الإجراء!`;
+    const confirmMsg = `هل أنت متأكد من حذف العميل "${customer.name}" نهائياً؟\n\nرقم الحساب: ${customer.accountNumber || '—'}\nالرصيد الحالي: ${Number(customer.balance || 0).toLocaleString()} ريال\n\nسيتم حذف مستنده بالكامل وجميع بياناته ومجموعاته الفرعية من فايرستور وحذفه نهائياً من Authentication. لا يمكن التراجع عن هذا الإجراء!`;
     
     const ok = await window.showAppConfirm(confirmMsg, 'حذف العميل نهائياً', 'danger');
     if (!ok) return;
 
     try {
       const res = await this.firebase.deleteCustomerCompletely(customer.id || customer.uid);
-      window.showToast(`تم حذف العميل "${res.deletedCustomer || customer.name}" وكافة عملياته بنجاح ومباشرة من قاعدة بيانات فايربيس!`, 'success');
+      this.liveRecentTransactions = [];
+      this._recentTrxLoadedOnce = false;
+      if (res.authDeleted) {
+        window.showToast(`تم حذف العميل "${res.deletedCustomer || customer.name}" وكامل بياناته من فايرستور ومن Authentication بنجاح!`, 'success');
+      } else {
+        window.showToast(`تم حذف مستند "${res.deletedCustomer || customer.name}" من فايرستور، لكن لم يُعثر على حساب مطابق له في Authentication.`, 'warning');
+      }
       this.navigate(this.currentView);
     } catch (err) {
-      window.showToast(`حدث خطأ أثناء محاولة الحذف من فايربيس: ${err.message}`, 'error');
+      window.showToast(`حدث خطأ أثناء محاولة الحذف: ${err.message}`, 'error');
     }
   }
 
-  // ========================================================
-  // 2.5 الرصيد الخاص بالمالك (Private Balance)
-  // ========================================================
-  renderPrivateBalanceView() {
-    const state = this.engine.getState();
-    const privateBalance = Number(state.accounts.ownerPrivateBalance) || 0;
-    const privateTrx = (state.transactions || []).filter(
-      (t) =>
-        t.source === 'owner_private' ||
-        t.destination === 'owner_private' ||
-        t.targetFund === 'private' ||
-        t.type === 'owner_deposit' ||
-        t.type === 'owner_withdraw' ||
-        (t.typeName && t.typeName.includes('خاص'))
-    );
-
-    const totalDepositsSum = privateTrx
-      .filter(t => t.type === 'owner_deposit' || t.destination === 'owner_private' || (t.typeName && t.typeName.includes('تغذية')))
-      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-
-    return `
-      <div class="page-header">
-        <div class="page-title-box">
-          <h1>الرصيد الخاص بمالك النظام</h1>
-          <span style="font-size:12.5px; color:var(--text-muted);">حساب مستقل ومعتزل (771042329) - مربوط مباشرة بقاعدة البيانات</span>
-        </div>
-        <div class="page-actions-group">
-          <button class="btn-primary-action" style="background:#059669;" onclick="app.openModal('ownerPrivateDepositModal')">
-            <i class="fa-solid fa-wallet"></i> تغذية الرصيد الخاص
-          </button>
-        </div>
-      </div>
-
-      <div class="finance-cards-grid" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));">
-        <div class="finance-card">
-          <div class="card-header">
-            <span>الرصيد الخاص الصافي</span>
-            <div class="card-icon-wrap" style="background:rgba(5,150,105,0.1); color:#059669;"><i class="fa-solid fa-wallet"></i></div>
-          </div>
-          <div class="card-body">
-            <div class="card-value" style="color:#059669;">${privateBalance.toLocaleString()} <span class="currency">ريال يمني</span></div>
-          </div>
-        </div>
-
-        <div class="finance-card">
-          <div class="card-header">
-            <span>إجمالي التغذيات المودعة</span>
-            <div class="card-icon-wrap"><i class="fa-solid fa-circle-arrow-down"></i></div>
-          </div>
-          <div class="card-body">
-            <div class="card-value" style="font-size:24px;">
-              ${totalDepositsSum.toLocaleString()} <span class="currency">ريال</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="content-box">
-        <div class="box-title-row">
-          <h3>سجل الحركات المرتبطة بالرصيد الخاص</h3>
-          <span style="font-size:12px; color:var(--text-muted); font-weight:700;">${privateTrx.length} حركة مسجلة</span>
-        </div>
-        <div class="table-responsive">
-          <table class="finance-table">
-            <thead>
-              <tr>
-                <th>رقم العملية</th>
-                <th>نوع الحركة</th>
-                <th>التاريخ</th>
-                <th>المبلغ</th>
-                <th>المصدر</th>
-                <th>الوجهة</th>
-                <th>البيان والتفاصيل</th>
-                <th>المنفذ</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${privateTrx.length === 0 ? '<tr><td colspan="8" style="text-align:center; color:var(--text-muted); padding:26px;">لا توجد حركات مسجلة للرصيد الخاص</td></tr>' : ''}
-              ${privateTrx.map(t => {
-                const isDeposit = t.type === 'owner_deposit' || t.destination === 'owner_private' || (t.typeName && t.typeName.includes('تغذية')) || !String(t.type).includes('withdraw');
-                return `
-                <tr>
-                  <td><strong>${t.trxId || t.id}</strong></td>
-                  <td><span class="trx-badge ${isDeposit ? 'deposit' : 'danger'}">${t.typeName || 'تغذية رصيد خاص'}</span></td>
-                  <td style="font-size:12px; color:var(--text-muted);">${t.date || '-'}</td>
-                  <td class="trx-amount-cell ${isDeposit ? 'positive' : 'negative'}" style="color:${isDeposit ? 'var(--success-text, #10b981)' : 'var(--danger-text, #ef4444)'}; font-weight:700; direction:ltr; text-align:right;">
-                    ${isDeposit ? '+' : '-'}${Number(t.amount).toLocaleString()} ريال
-                  </td>
-                  <td>${t.sourceName || 'تمويل شخصي خارجي'}</td>
-                  <td><strong>${t.destinationName || 'الرصيد الخاص بمالك النظام'}</strong></td>
-                  <td>
-                    ${t.description || t.notes || '-'}
-                    ${t.receiptNumber ? `<span style="display:block; font-size:11px; color:var(--text-muted);">رقم الإيصال: ${t.receiptNumber}</span>` : ''}
-                  </td>
-                  <td style="font-size:12px;">${t.executor || 'المدير العام'}</td>
-                </tr>
-              `;}).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-  }
-
-  // ========================================================
-  // 3. الحسابات البنكية
   // ========================================================
   // 3. الحسابات البنكية
   // ========================================================
@@ -1023,12 +1195,14 @@ class AppController {
     const state = this.engine.getState();
     const banks = state.accounts.bankAccounts || [];
     const totalBanksBalance = banks.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
+    const cashBalance = Number(state.accounts.cashBalance) || 0;
+    const totalLiquidity = totalBanksBalance + cashBalance;
 
     return `
       <div class="page-header">
         <div class="page-title-box">
           <h1>الحسابات البنكية</h1>
-          <span style="font-size:12px; color:var(--text-muted);">مربوطة مباشرة ومزامنة بقاعدة بيانات فايربيس</span>
+          <span style="font-size:12px; color:var(--text-muted);">مربوطة مباشرة ومزامنة بقاعدة بيانات فايربيس (شاملة الكاش والتحويل بين الحسابات)</span>
         </div>
         <div class="page-actions-group">
           <button class="btn-primary-action" onclick="app.openModal('addBankModal')">
@@ -1043,69 +1217,91 @@ class AppController {
           <i class="fa-solid fa-building-columns" style="color:var(--color-banks);"></i>
         </div>
         <div class="card-value" style="color:var(--color-banks);">${totalBanksBalance.toLocaleString()} <span class="currency">ريال يمني</span></div>
+        <div style="display:flex; gap:18px; flex-wrap:wrap; margin-top:8px; font-size:12px; color:var(--text-muted);">
+          <span><i class="fa-solid fa-sack-dollar" style="color:var(--success-text, #10b981); margin-left:4px;"></i> رصيد الكاش: <strong style="color:var(--success-text, #10b981);">${cashBalance.toLocaleString()} ريال</strong></span>
+          <span><i class="fa-solid fa-coins" style="color:var(--primary); margin-left:4px;"></i> الإجمالي (البنوك + الكاش): <strong style="color:var(--text-main);">${totalLiquidity.toLocaleString()} ريال</strong></span>
+        </div>
       </div>
 
-      ${banks.length === 0 ? `
-        <div style="background:var(--card-bg, #fff); border-radius:12px; padding:45px 20px; text-align:center; border:1px dashed var(--border-color, #e2e8f0); margin-top:20px;">
-          <div style="font-size:48px; color:var(--color-banks, #0284c7); margin-bottom:12px;">
-            <i class="fa-solid fa-landmark"></i>
+      <div class="banks-cards-grid">
+        <div class="bank-account-card" style="border-top:3px solid var(--success-text, #10b981);">
+          <div class="bank-card-top">
+            <div class="bank-logo-badge" style="background:var(--success-bg, rgba(16,185,129,0.12)); color:var(--success-text, #10b981);">
+              <i class="fa-solid fa-sack-dollar"></i>
+            </div>
+            <div class="bank-card-details">
+              <h4>الكاش (الصندوق النقدي)</h4>
+              <div style="font-size:12px; color:var(--text-dark, #0f172a); font-weight:700; margin:2px 0;">
+                <i class="fa-solid fa-vault" style="font-size:11px; color:var(--success-text, #10b981); margin-left:4px;"></i>
+                : <span style="color:#0f172a;">خزينة الكاش الرئيسية</span>
+              </div>
+              <span style="font-size:12px; color:var(--text-muted);">مرتبطة تلقائياً بخزينة الكاش في اللوحة</span>
+            </div>
           </div>
-          <h3 style="font-size:18px; font-weight:700; color:var(--text-main, #1e293b); margin-bottom:8px;">لا توجد حسابات بنكية مضافة</h3>
-          <p style="font-size:13px; color:var(--text-muted, #64748b); margin-bottom:20px;">
-            تم مسح الحسابات الوهمية. يمكنك الآن إضافة حسابات بنكية حقيقية لتُحفظ مباشرة في قاعدة البيانات.
-          </p>
-          <button class="btn-primary-action" onclick="app.openModal('addBankModal')" style="margin:0 auto;">
-            <i class="fa-solid fa-plus"></i> إضافة حساب بنكي جديد
-          </button>
+
+          <div class="bank-balance-row">
+            <span>الرصيد المتوفر</span>
+            <strong style="color:var(--success-text, #10b981); font-size:18px;">${cashBalance.toLocaleString()} ريال</strong>
+          </div>
+
+          <div class="bank-actions-row">
+            <button class="btn-bank-action" onclick="app.openBankDepositModal('cash')">
+              <i class="fa-solid fa-circle-arrow-down" style="color:var(--success-text);"></i> إيداع
+            </button>
+            <button class="btn-bank-action" onclick="app.openBankWithdrawModal('cash')">
+              <i class="fa-solid fa-circle-arrow-up" style="color:var(--danger-text);"></i> سحب
+            </button>
+            <button class="btn-bank-action" onclick="app.openAccountTransferModal('cash')">
+              <i class="fa-solid fa-right-left" style="color:var(--primary, #B20443);"></i> تحويل
+            </button>
+          </div>
         </div>
-      ` : `
-        <div class="banks-cards-grid">
-          ${banks.map(b => `
-            <div class="bank-account-card">
-              <div class="bank-card-top">
-                <div class="bank-logo-badge"><i class="fa-solid fa-landmark"></i></div>
-                <div class="bank-card-details">
-                  <h4>${b.bankName}</h4>
-                  <div style="font-size:12px; color:var(--text-dark, #0f172a); font-weight:700; margin:2px 0;">
-                    <i class="fa-solid fa-user-check" style="font-size:11px; color:var(--primary, #B20443); margin-left:4px;"></i> 
-                    : <span style="color:#0f172a;">${(b.accountHolder || b.accountName || 'غير محدد')}</span>
-                  </div>
-                  <div style="font-size:12px; font-weight:700; color:var(--primary, #B20443); margin:2px 0;">
-                    <i class="fa-solid fa-hashtag" style="font-size:11px; margin-left:4px;"></i> 
-                    : <span style="font-family:monospace; font-size:13px;">${b.accountNumber || 'غير محدد'}</span>
-                  </div>
-                  <span style="font-size:12px; color:var(--text-muted);">رصيد ابتدائي: ${Number(b.initialBalance || 0).toLocaleString()} ريال</span>
-                </div>
-                <div style="display:flex; gap:6px; margin-right:auto;">
-                  <button onclick="app.openEditBankModal('${b.id}')" title="تعديل بيانات الحساب" style="background:rgba(2,132,199,0.08); border:1px solid rgba(2,132,199,0.2); color:#0284c7; width:32px; height:32px; border-radius:8px; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:0.2s;" onmouseover="this.style.background='#0284c7';this.style.color='#fff';" onmouseout="this.style.background='rgba(2,132,199,0.08)';this.style.color='#0284c7';">
-                    <i class="fa-solid fa-pen-to-square" style="font-size:12px;"></i>
-                  </button>
-                  <button onclick="app.deleteBank('${b.id}', '${b.bankName}')" title="حذف الحساب من قاعدة البيانات" style="background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.2); color:#ef4444; width:32px; height:32px; border-radius:8px; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:0.2s;" onmouseover="this.style.background='#ef4444';this.style.color='#fff';" onmouseout="this.style.background='rgba(239,68,68,0.08)';this.style.color='#ef4444';">
-                    <i class="fa-solid fa-trash-can" style="font-size:12px;"></i>
-                  </button>
-                </div>
-              </div>
 
-              <div class="bank-balance-row">
-                <span>الرصيد المتوفر</span>
-                <strong style="color:var(--color-banks); font-size:18px;">${Number(b.balance || 0).toLocaleString()} ريال</strong>
+        ${banks.map(b => `
+          <div class="bank-account-card">
+            <div class="bank-card-top">
+              <div class="bank-logo-badge"><i class="fa-solid fa-landmark"></i></div>
+              <div class="bank-card-details">
+                <h4>${b.bankName}</h4>
+                <div style="font-size:12px; color:var(--text-dark, #0f172a); font-weight:700; margin:2px 0;">
+                  <i class="fa-solid fa-user-check" style="font-size:11px; color:var(--primary, #B20443); margin-left:4px;"></i> 
+                  : <span style="color:#0f172a;">${(b.accountHolder || b.accountName || 'غير محدد')}</span>
+                </div>
+                <div style="font-size:12px; font-weight:700; color:var(--primary, #B20443); margin:2px 0;">
+                  <i class="fa-solid fa-hashtag" style="font-size:11px; margin-left:4px;"></i> 
+                  : <span style="font-family:monospace; font-size:13px;">${b.accountNumber || 'غير محدد'}</span>
+                </div>
+                <span style="font-size:12px; color:var(--text-muted);">رصيد ابتدائي: ${Number(b.initialBalance || 0).toLocaleString()} ريال</span>
               </div>
-
-              <div class="bank-actions-row">
-                <button class="btn-bank-action" onclick="app.openBankDepositModal('${b.id}')">
-                  <i class="fa-solid fa-circle-arrow-down" style="color:var(--success-text);"></i> إيداع
+              <div style="display:flex; gap:6px; margin-right:auto;">
+                <button onclick="app.openEditBankModal('${b.id}')" title="تعديل بيانات الحساب" style="background:rgba(2,132,199,0.08); border:1px solid rgba(2,132,199,0.2); color:#0284c7; width:32px; height:32px; border-radius:8px; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:0.2s;" onmouseover="this.style.background='#0284c7';this.style.color='#fff';" onmouseout="this.style.background='rgba(2,132,199,0.08)';this.style.color='#0284c7';">
+                  <i class="fa-solid fa-pen-to-square" style="font-size:12px;"></i>
                 </button>
-                <button class="btn-bank-action" onclick="app.openBankWithdrawModal('${b.id}')">
-                  <i class="fa-solid fa-circle-arrow-up" style="color:var(--danger-text);"></i> سحب
-                </button>
-                <button class="btn-bank-action" onclick="app.filterTransactionsByBank('${b.id}')">
-                  <i class="fa-solid fa-list-check"></i> كشف
+                <button onclick="app.deleteBank('${b.id}', '${b.bankName}')" title="حذف الحساب من قاعدة البيانات" style="background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.2); color:#ef4444; width:32px; height:32px; border-radius:8px; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:0.2s;" onmouseover="this.style.background='#ef4444';this.style.color='#fff';" onmouseout="this.style.background='rgba(239,68,68,0.08)';this.style.color='#ef4444';">
+                  <i class="fa-solid fa-trash-can" style="font-size:12px;"></i>
                 </button>
               </div>
             </div>
-          `).join('')}
-        </div>
-      `}
+
+            <div class="bank-balance-row">
+              <span>الرصيد المتوفر</span>
+              <strong style="color:var(--color-banks); font-size:18px;">${Number(b.balance || 0).toLocaleString()} ريال</strong>
+            </div>
+
+            <div class="bank-actions-row">
+              <button class="btn-bank-action" onclick="app.openBankDepositModal('${b.id}')">
+                <i class="fa-solid fa-circle-arrow-down" style="color:var(--success-text);"></i> إيداع
+              </button>
+              <button class="btn-bank-action" onclick="app.openBankWithdrawModal('${b.id}')">
+                <i class="fa-solid fa-circle-arrow-up" style="color:var(--danger-text);"></i> سحب
+              </button>
+              <button class="btn-bank-action" onclick="app.openAccountTransferModal('${b.id}')">
+                <i class="fa-solid fa-right-left" style="color:var(--primary, #B20443);"></i> تحويل
+              </button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
     `;
   }
 
@@ -1227,9 +1423,6 @@ class AppController {
           <button class="btn-primary-action" onclick="app.refreshProviderBalance()">
             <i class="fa-solid fa-arrows-rotate"></i> تحديث الرصيد
           </button>
-          <button class="btn-primary-action" style="background:var(--primary-deep);" onclick="app.openModal('providerDepositModal')">
-            <i class="fa-solid fa-plus"></i> إيداع للمزود
-          </button>
         </div>
       </div>
 
@@ -1264,7 +1457,7 @@ class AppController {
           </div>
           <div class="card-body">
             <div class="card-value" style="font-size:18px;">
-              ${config.lastBalanceSync ? new Date(config.lastBalanceSync).toLocaleTimeString('ar-YE') : this.formatTime()}
+              ${config.lastBalanceSync ? this.formatTime(config.lastBalanceSync) : this.formatTime()}
             </div>
           </div>
         </div>
@@ -1293,122 +1486,10 @@ class AppController {
                   <td><strong>${t.trxId}</strong></td>
                   <td style="font-size:12px;">${t.date}</td>
                   <td class="trx-amount-cell positive">+${Number(t.amount).toLocaleString()} ريال</td>
-                  <td><span class="tag-pill">${t.targetFund === 'private' ? 'رصيد خاص' : 'أرصدة العملاء'}</span></td>
+                  <td><span class="tag-pill">أرصدة العملاء</span></td>
                   <td>${t.sourceName}</td>
                   <td>${t.receiptNumber}</td>
                   <td>${t.executor}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-  }
-
-  // ========================================================
-  // 6. قسم الديون (Debts)
-  // ========================================================
-  renderDebtsView() {
-    const state = this.engine.getState();
-    const debts = state.debts || [];
-    const totalRemaining = debts.reduce((sum, d) => sum + (Number(d.remainingAmount) || 0), 0);
-    const totalPaid = debts.reduce((sum, d) => sum + (Number(d.paidAmount) || 0), 0);
-    const totalOriginal = debts.reduce((sum, d) => sum + (Number(d.originalAmount) || 0), 0);
-
-    return `
-      <div class="page-header">
-        <div class="page-title-box">
-          <h1>ديون العملاء</h1>
-        </div>
-        <div class="page-actions-group">
-          <button class="btn-primary-action" onclick="app.openModal('addDebtModal')">
-            <i class="fa-solid fa-plus"></i> إضافة دين جديد
-          </button>
-        </div>
-      </div>
-
-      <div class="finance-cards-grid">
-        <div class="finance-card">
-          <div class="card-header">
-            <span>إجمالي الديون المتبقية</span>
-            <div class="card-icon-wrap"><i class="fa-solid fa-hand-holding-dollar"></i></div>
-          </div>
-          <div class="card-body">
-            <div class="card-value" style="color:var(--warning-text);">
-              ${totalRemaining.toLocaleString()} <span class="currency">ريال</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="finance-card">
-          <div class="card-header">
-            <span>إجمالي المسدد</span>
-            <i class="fa-solid fa-circle-check" style="color:var(--success-text);"></i>
-          </div>
-          <div class="card-body">
-            <div class="card-value" style="color:var(--success-text); font-size:24px;">
-              ${totalPaid.toLocaleString()} <span class="currency">ريال</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="finance-card">
-          <div class="card-header">
-            <span>إجمالي الديون الصادرة</span>
-            <i class="fa-solid fa-file-invoice-dollar"></i>
-          </div>
-          <div class="card-body">
-            <div class="card-value" style="font-size:24px;">
-              ${totalOriginal.toLocaleString()} <span class="currency">ريال</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="content-box">
-        <div class="box-title-row">
-          <h3>سجل الديون التفصيلي</h3>
-          <span style="font-size:12px; color:var(--text-muted);">${debts.length} قيود ديون</span>
-        </div>
-        <div class="table-responsive">
-          <table class="finance-table">
-            <thead>
-              <tr>
-                <th>رقم الدين</th>
-                <th>اسم العميل</th>
-                <th>المبلغ الأصلي</th>
-                <th>المسدد</th>
-                <th>المتبقي</th>
-                <th>آخر سداد</th>
-                <th>الحالة</th>
-                <th>إجراء</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${debts.map(d => `
-                <tr>
-                  <td><strong>${d.id}</strong></td>
-                  <td>
-                    <div style="font-weight:700;">${d.customerName}</div>
-                    <div style="font-size:11px; color:var(--text-muted);">${d.phone}</div>
-                  </td>
-                  <td>${Number(d.originalAmount).toLocaleString()} ريال</td>
-                  <td style="color:var(--success-text); font-weight:700;">${Number(d.paidAmount).toLocaleString()} ريال</td>
-                  <td style="color:var(--danger-text); font-weight:800;">${Number(d.remainingAmount).toLocaleString()} ريال</td>
-                  <td style="font-size:11.5px; color:var(--text-muted);">${d.lastPaymentAt || 'لا يوجد سداد'}</td>
-                  <td>
-                    <span class="status-pill ${d.status === 'fully_paid' ? 'active' : d.status === 'partially_paid' ? 'pending' : 'settled'}">
-                      ${d.status === 'fully_paid' ? 'مسدد بالكامل' : d.status === 'partially_paid' ? 'مسدد جزئياً' : 'مستحق'}
-                    </span>
-                  </td>
-                  <td>
-                    ${d.remainingAmount > 0 ? `
-                      <button class="btn-bank-action" style="background:var(--primary-light); color:var(--primary); font-weight:700;" onclick="app.openRepayDebtModal('${d.id}')">
-                        <i class="fa-solid fa-receipt"></i> سداد
-                      </button>
-                    ` : '<span style="color:var(--success-text); font-weight:700; font-size:12px;">مسدد</span>'}
-                  </td>
                 </tr>
               `).join('')}
             </tbody>
@@ -1472,7 +1553,7 @@ class AppController {
               ${transactions.map(t => `
                 <tr style="${t.isReversed ? 'opacity:0.6; text-decoration:line-through;' : ''}">
                   <td><strong>${t.trxId}</strong></td>
-                  <td><span class="trx-badge ${t.type.includes('recharge') ? 'recharge' : t.type.includes('debt') ? 'debt' : 'deposit'}">${t.typeName}</span></td>
+                  <td><span class="trx-badge ${t.type.includes('recharge') ? 'recharge' : 'deposit'}">${t.typeName}</span></td>
                   <td style="font-size:11.5px; color:var(--text-muted);">${t.date}</td>
                   <td class="trx-amount-cell positive">${Number(t.amount).toLocaleString()} ريال</td>
                   <td>${t.sourceName}</td>
@@ -1549,12 +1630,6 @@ class AppController {
               <td>${audit.statusText} (${audit.customerCount} حساب)</td>
             </tr>
             <tr>
-              <td><strong>الرصيد الخاص بمالك النظام</strong></td>
-              <td>رأس مال خاص</td>
-              <td class="trx-amount-cell positive">${summary.ownerPrivate.toLocaleString()} ريال</td>
-              <td>مستقل عن أموال العملاء</td>
-            </tr>
-            <tr>
               <td><strong>رصيد المزود (Star Mobile)</strong></td>
               <td>أرصدة خدمات</td>
               <td class="trx-amount-cell" style="color:var(--color-provider);">${summary.provider.toLocaleString()} ريال</td>
@@ -1571,12 +1646,6 @@ class AppController {
               <td>أرصدة مصرفية</td>
               <td class="trx-amount-cell" style="color:var(--color-banks);">${summary.banks.toLocaleString()} ريال</td>
               <td>حسابات معتمدة</td>
-            </tr>
-            <tr>
-              <td><strong>إجمالي الديون القائمة</strong></td>
-              <td>مستحق للمالك</td>
-              <td class="trx-amount-cell" style="color:var(--warning-text);">${summary.totalDebts.toLocaleString()} ريال</td>
-              <td>دفتر مستقل</td>
             </tr>
             <tr style="background:var(--primary-light); font-size:14px; font-weight:800;">
               <td><strong>إجمالي الأموال العامة</strong></td>
@@ -1822,156 +1891,115 @@ class AppController {
     }
   }
 
-  openRechargeForCustomer(customerId) {
-    this.openModal('rechargeModal');
-    const select = document.getElementById('rechargeCustomerSelect');
-    if (select) select.value = customerId;
+  _getBankOrCashAccount(accountId) {
+    const state = this.engine.getState();
+    if (String(accountId) === 'cash') {
+      return {
+        id: 'cash',
+        isCash: true,
+        bankName: 'الكاش (الصندوق النقدي)',
+        balance: Number(state.accounts.cashBalance) || 0
+      };
+    }
+    const bank = (state.accounts.bankAccounts || []).find(b => String(b.id) === String(accountId));
+    if (!bank) return null;
+    return {
+      id: bank.id,
+      isCash: false,
+      bankName: bank.bankName,
+      balance: Number(bank.balance) || 0
+    };
+  }
+
+  _populateBankOrCashOperationModal(accountId, mode) {
+    const acc = this._getBankOrCashAccount(accountId);
+    if (!acc) {
+      window.showToast('تعذر العثور على الحساب المحدد', 'error');
+      return;
+    }
+
+    const isDeposit = mode === 'deposit';
+    const idInput = document.getElementById('bankOpBankId');
+    const typeInput = document.getElementById('bankOpType');
+    const nameEl = document.getElementById('bankOpBankName');
+    const balEl = document.getElementById('bankOpBankCurrentBal');
+    const titleText = document.getElementById('bankOpModalTitleText');
+    const iconEl = document.getElementById('bankOpModalIcon');
+    const labelEl = document.getElementById('bankOpAmountLabel');
+    const btnText = document.getElementById('bankOpBtnText');
+    const submitBtn = document.getElementById('bankOpSubmitBtn');
+    const amountInput = document.getElementById('bankOpAmount');
+
+    if (idInput) idInput.value = acc.id;
+    if (typeInput) typeInput.value = mode;
+    if (nameEl) nameEl.textContent = acc.bankName;
+    if (balEl) balEl.textContent = `${acc.balance.toLocaleString()} ريال`;
+    if (titleText) titleText.textContent = `${isDeposit ? 'إيداع في' : 'سحب من'} ${acc.isCash ? acc.bankName : 'حساب ' + acc.bankName}`;
+    if (iconEl) {
+      iconEl.className = isDeposit ? 'fa-solid fa-circle-arrow-down' : 'fa-solid fa-circle-arrow-up';
+      iconEl.style.color = isDeposit ? 'var(--success-text, #10b981)' : 'var(--danger-text, #ef4444)';
+    }
+    if (labelEl) labelEl.textContent = isDeposit ? 'مبلغ الإيداع (ريال)' : 'مبلغ السحب (ريال)';
+    if (btnText) btnText.textContent = isDeposit ? (acc.isCash ? 'تأكيد الإيداع في الكاش' : 'تأكيد الإيداع البنكي') : (acc.isCash ? 'تأكيد السحب من الكاش' : 'تأكيد السحب البنكي');
+    if (submitBtn) {
+      submitBtn.style.background = isDeposit ? '#059669' : '#dc2626';
+      submitBtn.style.borderColor = isDeposit ? '#059669' : '#dc2626';
+    }
+    if (amountInput) amountInput.value = '';
+
+    this.openModal('bankOperationModal');
   }
 
   openBankDepositModal(bankId) {
-    const bank = (this.engine.getState().accounts.bankAccounts || []).find(b => String(b.id) === String(bankId));
-    if (!bank) {
-      window.showToast('تعذر العثور على الحساب البنكي المحدد', 'error');
-      return;
-    }
-
-    const idInput = document.getElementById('bankOpBankId');
-    const typeInput = document.getElementById('bankOpType');
-    const nameEl = document.getElementById('bankOpBankName');
-    const balEl = document.getElementById('bankOpBankCurrentBal');
-    const titleText = document.getElementById('bankOpModalTitleText');
-    const iconEl = document.getElementById('bankOpModalIcon');
-    const labelEl = document.getElementById('bankOpAmountLabel');
-    const btnText = document.getElementById('bankOpBtnText');
-    const submitBtn = document.getElementById('bankOpSubmitBtn');
-    const amountInput = document.getElementById('bankOpAmount');
-    const receiptInput = document.getElementById('bankOpReceipt');
-    const notesInput = document.getElementById('bankOpNotes');
-
-    if (idInput) idInput.value = bank.id;
-    if (typeInput) typeInput.value = 'deposit';
-    if (nameEl) nameEl.textContent = bank.bankName;
-    if (balEl) balEl.textContent = `${Number(bank.balance || 0).toLocaleString()} ريال`;
-    if (titleText) titleText.textContent = `إيداع في حساب ${bank.bankName}`;
-    if (iconEl) {
-      iconEl.className = 'fa-solid fa-circle-arrow-down';
-      iconEl.style.color = 'var(--success-text, #10b981)';
-    }
-    if (labelEl) labelEl.textContent = 'مبلغ الإيداع (ريال)';
-    if (btnText) btnText.textContent = 'تأكيد الإيداع البنكي';
-    if (submitBtn) {
-      submitBtn.style.background = '#059669';
-      submitBtn.style.borderColor = '#059669';
-    }
-    if (amountInput) amountInput.value = '';
-    if (receiptInput) receiptInput.value = '';
-    if (notesInput) notesInput.value = '';
-
-    this.openModal('bankOperationModal');
+    this._populateBankOrCashOperationModal(bankId, 'deposit');
   }
 
   openBankWithdrawModal(bankId) {
-    const bank = (this.engine.getState().accounts.bankAccounts || []).find(b => String(b.id) === String(bankId));
-    if (!bank) {
-      window.showToast('تعذر العثور على الحساب البنكي المحدد', 'error');
-      return;
-    }
-
-    const idInput = document.getElementById('bankOpBankId');
-    const typeInput = document.getElementById('bankOpType');
-    const nameEl = document.getElementById('bankOpBankName');
-    const balEl = document.getElementById('bankOpBankCurrentBal');
-    const titleText = document.getElementById('bankOpModalTitleText');
-    const iconEl = document.getElementById('bankOpModalIcon');
-    const labelEl = document.getElementById('bankOpAmountLabel');
-    const btnText = document.getElementById('bankOpBtnText');
-    const submitBtn = document.getElementById('bankOpSubmitBtn');
-    const amountInput = document.getElementById('bankOpAmount');
-    const receiptInput = document.getElementById('bankOpReceipt');
-    const notesInput = document.getElementById('bankOpNotes');
-
-    if (idInput) idInput.value = bank.id;
-    if (typeInput) typeInput.value = 'withdraw';
-    if (nameEl) nameEl.textContent = bank.bankName;
-    if (balEl) balEl.textContent = `${Number(bank.balance || 0).toLocaleString()} ريال`;
-    if (titleText) titleText.textContent = `سحب من حساب ${bank.bankName}`;
-    if (iconEl) {
-      iconEl.className = 'fa-solid fa-circle-arrow-up';
-      iconEl.style.color = 'var(--danger-text, #ef4444)';
-    }
-    if (labelEl) labelEl.textContent = 'مبلغ السحب (ريال)';
-    if (btnText) btnText.textContent = 'تأكيد السحب البنكي';
-    if (submitBtn) {
-      submitBtn.style.background = '#dc2626';
-      submitBtn.style.borderColor = '#dc2626';
-    }
-    if (amountInput) amountInput.value = '';
-    if (receiptInput) receiptInput.value = '';
-    if (notesInput) notesInput.value = '';
-
-    this.openModal('bankOperationModal');
+    this._populateBankOrCashOperationModal(bankId, 'withdraw');
   }
 
-  filterTransactionsByBank(bankId) {
+  openAccountTransferModal(fromAccountId = 'cash') {
     const state = this.engine.getState();
-    const bank = (state.accounts.bankAccounts || []).find(b => String(b.id) === String(bankId));
-    if (!bank) {
-      window.showToast('تعذر العثور على الحساب البنكي', 'error');
+    const banks = state.accounts.bankAccounts || [];
+    const allAccounts = [
+      { id: 'cash', name: 'الكاش (الصندوق النقدي)', balance: Number(state.accounts.cashBalance) || 0 },
+      ...banks.map(b => ({
+        id: b.id,
+        name: `${b.bankName}${b.accountNumber ? ` (${b.accountNumber})` : ''}`,
+        balance: Number(b.balance) || 0
+      }))
+    ];
+
+    if (allAccounts.length < 2) {
+      window.showToast('يرجى إضافة حساب بنكي واحد على الأقل لتنفيذ التحويل من وإلى الكاش أو بين البنوك', 'warning');
       return;
     }
 
-    const bankTrx = (state.transactions || []).filter(t => 
-      String(t.bankId) === String(bankId) || 
-      (t.sourceName && t.sourceName.includes(bank.bankName)) || 
-      (t.destinationName && t.destinationName.includes(bank.bankName))
-    );
+    const fromSelect = document.getElementById('transferFromSelect');
+    const toSelect = document.getElementById('transferToSelect');
+    const amountInput = document.getElementById('transferAmount');
 
-    const body = document.getElementById('bankStatementModalBody');
-    const titleEl = document.getElementById('bankStatementBankName');
-    const balEl = document.getElementById('bankStatementBankBal');
-    if (titleEl) titleEl.textContent = bank.bankName;
-    if (balEl) balEl.textContent = `${Number(bank.balance || 0).toLocaleString()} ريال`;
+    const optionsHtml = allAccounts.map(a =>
+      `<option value="${a.id}">${a.name} — الرصيد: ${a.balance.toLocaleString()} ريال</option>`
+    ).join('');
 
-    if (body) {
-      if (bankTrx.length === 0) {
-        body.innerHTML = `
-          <div style="text-align:center; padding:35px 20px; color:var(--text-muted);">
-            <i class="fa-solid fa-folder-open" style="font-size:38px; margin-bottom:12px; opacity:0.5; color:var(--primary);"></i>
-            <h4 style="font-weight:700; color:var(--text-main); margin-bottom:6px;">لا توجد حركات مسجلة</h4>
-            <p style="font-size:13px;">لم يتم تسجيل أي عمليات إيداع أو سحب أو تغذية مرتبطة بحساب "${bank.bankName}" حتى الآن.</p>
-          </div>
-        `;
-      } else {
-        body.innerHTML = `
-          <table class="data-table" style="width:100%; font-size:12px;">
-            <thead>
-              <tr>
-                <th>رقم القيد</th>
-                <th>نوع الحركة</th>
-                <th>التاريخ</th>
-                <th>المبلغ</th>
-                <th>البيان</th>
-                <th>رقم السند</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${bankTrx.map(t => `
-                <tr>
-                  <td><strong>${t.trxId}</strong></td>
-                  <td><span class="tag-pill" style="font-size:11px;">${t.typeName}</span></td>
-                  <td style="font-size:11px; color:var(--text-muted);">${t.date}</td>
-                  <td style="font-weight:700; color:var(--primary); font-size:13px;">${Number(t.amount).toLocaleString()} ريال</td>
-                  <td>${t.description || t.sourceName || '-'}</td>
-                  <td><span class="tag-pill">${t.receiptNumber || '-'}</span></td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        `;
-      }
+    if (fromSelect) {
+      fromSelect.innerHTML = optionsHtml;
+      fromSelect.value = allAccounts.some(a => String(a.id) === String(fromAccountId)) ? String(fromAccountId) : 'cash';
+    }
+    if (toSelect) {
+      toSelect.innerHTML = optionsHtml;
+      const firstOther = allAccounts.find(a => String(a.id) !== String(fromSelect ? fromSelect.value : fromAccountId));
+      if (firstOther) toSelect.value = String(firstOther.id);
     }
 
-    this.openModal('bankStatementModal');
+    if (amountInput) amountInput.value = '';
+
+    if (typeof window.updateTransferAccountPreview === 'function') {
+      window.updateTransferAccountPreview();
+    }
+
+    this.openModal('accountTransferModal');
   }
 
   openEditBankModal(bankId) {
@@ -2010,20 +2038,6 @@ class AppController {
     }
   }
 
-  openRepayDebtModal(debtId) {
-    const debt = (this.engine.getState().debts || []).find(d => d.id === debtId);
-    if (!debt) return;
-    this.openModal('repayDebtModal');
-    const hiddenInput = document.getElementById('repayDebtIdHidden');
-    const infoEl = document.getElementById('repayDebtInfoText');
-    const amountInput = document.getElementById('repayDebtAmount');
-    if (hiddenInput) hiddenInput.value = debtId;
-    if (infoEl) {
-      infoEl.innerHTML = `العميل: <strong>${debt.customerName}</strong> | المبلغ المتبقي: <strong style="color:var(--color-danger);">${Number(debt.remainingAmount).toLocaleString()} ريال</strong>`;
-    }
-    if (amountInput) amountInput.value = debt.remainingAmount;
-  }
-
   async refreshProviderBalance() {
     const btns = document.querySelectorAll('[onclick="app.refreshProviderBalance()"]');
     btns.forEach(b => {
@@ -2051,7 +2065,8 @@ class AppController {
   }
 
   showTransactionReceipt(trxId) {
-    const trx = (this.engine.getState().transactions || []).find(t => t.trxId === trxId);
+    const trx = (this.liveRecentTransactions || []).find(t => String(t.trxId) === String(trxId) || String(t.id) === String(trxId))
+      || (this.engine.getState().transactions || []).find(t => String(t.trxId) === String(trxId) || String(t.id) === String(trxId));
     if (!trx) return;
 
     const receiptHtml = `
@@ -2095,11 +2110,11 @@ class AppController {
       </div>
       <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
         <span style="font-size:12px; color:var(--text-muted);">المستخدم المنفذ:</span>
-        <strong>${trx.executor}</strong>
+        <strong>${trx.executor || '—'}</strong>
       </div>
       <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
         <span style="font-size:12px; color:var(--text-muted);">رقم الإيصال/المرجع:</span>
-        <strong>${trx.receiptNumber}</strong>
+        <strong>${trx.receiptNumber || trx.trxId || '—'}</strong>
       </div>
       <div style="background:var(--bg-scaffold); padding:10px; border-radius:var(--radius-sm); margin-top:14px; font-size:12px;">
         <strong>البيان:</strong> ${trx.description}
@@ -2150,9 +2165,9 @@ class AppController {
 
   exportCustomersToCSV() {
     const customers = this.engine.getState().customers || [];
-    let csv = '\uFEFFالاسم,الهاتف,الحساب,الرصيد,الدين,العمليات\n';
+    let csv = '\uFEFFالاسم,الهاتف,الحساب,الرصيد,العمليات\n';
     customers.forEach(c => {
-      csv += `"${c.name}","${c.phone}","${c.accountNumber}",${c.balance},${c.debt},${c.totalOperations}\n`;
+      csv += `"${c.name}","${c.phone}","${c.accountNumber}",${c.balance},${c.totalOperations}\n`;
     });
     this.downloadFile(csv, 'alqahoum_customers.csv', 'text/csv;charset=utf-8;');
   }
@@ -2275,7 +2290,7 @@ class AppController {
                   <tbody>
                     ${announcements.map(a => `
                       <tr>
-                        <td style="font-size:12px; color:var(--text-muted); font-family:monospace;">${a.date || a.createdAt?.split('T')[0] || '-'}</td>
+                        <td style="font-size:12px; color:var(--text-muted); font-family:monospace;">${a.date || (a.createdAt ? (window.yemenTime ? window.yemenTime.formatDateTime(a.createdAt) : a.createdAt.split('T')[0]) : '-')}</td>
                         <td style="font-weight:700; color:var(--text-main); font-size:13px;">${a.title}</td>
                         <td style="font-size:13px; color:var(--text-muted); line-height:1.5;">${a.body}</td>
                         <td style="font-size:12px;"><span class="tag-pill">${a.sender || 'إدارة القحوم'}</span></td>
@@ -2359,6 +2374,475 @@ class AppController {
       this.renderNotificationsView();
     } catch (err) {
       window.showToast(err.message || 'حدث خطأ أثناء تفريغ الإشعارات', 'error');
+    }
+  }
+
+  /* =========================================================================
+     إدارة وتعديل النسب وتحديث التطبيق (Rates & App Update Management)
+     ========================================================================= */
+
+  getServicesCatalog() {
+    return [
+      // الاتصالات الأساسية
+      { key: 'yemen_mobile', label: 'يمن موبايل', sub: 'تسديد رصيد وباقات فورجي وثريدجي', image: 'assets/images/mobel.png', category: 'telecom', unit: '%' },
+      { key: 'yemen_4g', label: 'يمن فورجي (4G)', sub: 'سداد فواتير وباقات مودم 4G', image: 'assets/images/g4.png', category: 'telecom', unit: '%' },
+      { key: 'you_general', label: 'يو (YOU)', sub: 'شحن فوري وباقات إنترنت', image: 'assets/images/you.png', category: 'telecom', unit: '%' },
+      { key: 'you_unified', label: 'يو - رصيد موحد', sub: 'سداد الرصيد الموحد', image: 'assets/images/you.png', category: 'telecom', unit: '%' },
+      { key: 'sabafon_general', label: 'سبأفون - باقات وشحن', sub: 'شحن فوري وباقات سبأفون شمال', image: 'assets/images/spfoon.png', category: 'telecom', unit: '%' },
+      { key: 'sabafon_units', label: 'سبأفون - وحدات', sub: 'سداد وشحن كروت الوحدات', image: 'assets/images/spfoon.png', category: 'telecom', unit: 'ريال' },
+      { key: 'sabafon_south', label: 'سبأفون - جنوب', sub: 'شحن رصيد وباقات سبأفون جنوب', image: 'assets/images/spfoon.png', category: 'telecom', unit: '%' },
+      { key: 'y_credit', label: 'واي - رصيد فوري', sub: 'سداد وشحن رصيد شبكة واي', image: 'assets/images/Wahi.png', category: 'telecom', unit: '%' },
+      { key: 'y_packages', label: 'واي - باقات إنترنت', sub: 'تفعيل باقات شبكة واي', image: 'assets/images/Wahi.png', category: 'telecom', unit: '%' },
+
+      // الإنترنت والهواتف
+      { key: 'aden_net', label: 'عدن نت', sub: 'سداد وتجديد باقات عدن نت 4G', image: 'assets/images/aden.png', category: 'internet', unit: '%' },
+      { key: 'internet_telephone', label: 'الهاتف الثابت والإنترنت', sub: 'سداد فواتير ADSL والخط الثابت', image: 'assets/images/net.png', category: 'internet', unit: '%' },
+
+      // المنظومات والخدمات العامة
+      { key: 'alwadi', label: 'منظومة الوادي', sub: 'سداد اشتراكات وباقات منظومة الوادي', image: 'assets/images/wadi.jpg', category: 'utilities', unit: '%' },
+      { key: 'wifi', label: 'شبكات الواي فاي', sub: 'كروت واشتراكات شبكات الإنترنت المحلية', image: 'assets/images/service_shbkat.png', category: 'utilities', unit: '%' },
+      { key: 'electricity', label: 'فواتير الكهرباء', sub: 'سداد فواتير الكهرباء العامة', image: 'assets/images/khrba.jpg', category: 'utilities', unit: 'ريال' },
+      { key: 'water', label: 'فواتير المياه', sub: 'سداد فواتير المؤسسة العامة للمياه', image: 'assets/images/maa.jpg', category: 'utilities', unit: 'ريال' },
+
+      // الألعاب والترفيه
+      { key: 'pubg', label: 'ببجي موبايل (PUBG)', sub: 'شحن شدات UC ببجي العالمية', image: 'assets/images/bbgi.jpg', category: 'games', unit: '%' },
+      { key: 'freefire', label: 'فري فاير (Free Fire)', sub: 'شحن جواهر Diamonds فري فاير', image: 'assets/images/fri farr.jpg', category: 'games', unit: '%' },
+    ];
+  }
+
+  async renderRatesAndUpdateView(forceRefresh = false) {
+    const pageContent = document.getElementById('pageContentContainer');
+    if (!pageContent) return;
+
+    if (!this.appConfigData || forceRefresh) {
+      pageContent.innerHTML = `
+        <div style="padding:60px 20px; text-align:center;">
+          <i class="fa-solid fa-spinner fa-spin" style="font-size:38px; color:var(--primary);"></i>
+          <p style="margin-top:16px; color:var(--text-muted); font-size:14px; font-weight:700;">جاري جلب إعدادات النسب والتحديث..</p>
+        </div>
+      `;
+
+      try {
+        this.appConfigData = await this.firebase.fetchAppConfig();
+      } catch (err) {
+        pageContent.innerHTML = `
+          <div class="finance-card danger" style="padding:30px; text-align:center; max-width:600px; margin:40px auto;">
+            <i class="fa-solid fa-triangle-exclamation" style="font-size:40px; color:#ef4444; margin-bottom:14px;"></i>
+            <h3 style="margin-bottom:10px; color:#ef4444;">تعذر الاتصال </h3>
+            <p style="color:var(--text-muted); font-size:13px; margin-bottom:20px;">${err.message || 'تأكد من اتصال الإنترنت وصلاحيات السحابة'}</p>
+            <button class="btn-primary" onclick="app.renderRatesAndUpdateView(true)"><i class="fa-solid fa-arrows-rotate"></i> إعادة المحاولة</button>
+          </div>
+        `;
+        return;
+      }
+    }
+
+    const config = this.appConfigData || {};
+    const rates = config.rates || {};
+    const vipRates = config.vip_rates || {};
+    const vipNumbers = config.vip_numbers || [];
+    const appUpdate = config.app_update || {
+      latest_version: '1.0.0',
+      force_update: false,
+      title: 'تحديث جديد !',
+      message: 'يرجى تحديث التطبيق إلى أحدث إصدار لمتابعة استخدامه والتمتع بأحدث الميزات والخدمات.',
+      play_store_url: 'https://play.google.com/store/apps/details?id=com.alqahoum.app'
+    };
+
+    if (!this.currentRatesTab) this.currentRatesTab = 'rates';
+    const activeTab = this.currentRatesTab;
+    const services = this.getServicesCatalog();
+
+    pageContent.innerHTML = `
+      <div class="page-header" style="flex-wrap:wrap; gap:16px;">
+        <div class="page-title-box">
+          <h1 style="display:flex; align-items:center; gap:10px;">
+            <i class="fa-solid fa-sliders" style="color:var(--primary);"></i> تعديل النسب وتحديث التطبيق
+          </h1>
+          <span style="font-size:12px; color:var(--text-muted);">تحكم فوري ومباشر في نسب جميع الخدمات، أرقام كبار العملاء VIP، وشاشة التحديث الإلزامي بالتطبيق .</span>
+        </div>
+
+        <div class="page-actions-group" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <button class="btn-primary" id="saveAllConfigBtn" onclick="app.saveAppConfigToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:10px 24px; font-weight:700; border-radius:8px; box-shadow:0 4px 14px rgba(178,4,67,0.3); font-size:13px;">
+            <i class="fa-solid fa-floppy-disk" style="margin-left:6px;"></i> حفظ
+          </button>
+        </div>
+      </div>
+
+      <!-- تبويبات التنقل -->
+      <div class="rates-tabs-nav">
+        <button class="rates-tab-btn ${activeTab === 'rates' ? 'active' : ''}" onclick="app.switchRatesTab('rates')">
+          <i class="fa-solid fa-percent"></i> نسب الخدمات (${services.length} خدمة)
+        </button>
+        <button class="rates-tab-btn ${activeTab === 'vip' ? 'active' : ''}" onclick="app.switchRatesTab('vip')">
+          <i class="fa-solid fa-crown" style="color:#f59e0b;"></i> أرقام كبار العملاء VIP (${vipNumbers.length})
+        </button>
+        <button class="rates-tab-btn ${activeTab === 'update' ? 'active' : ''}" onclick="app.switchRatesTab('update')">
+          <i class="fa-solid fa-mobile-screen-button"></i> إعدادات وتحديث التطبيق
+        </button>
+      </div>
+
+      <!-- محتوى التبويب 1: نسب الخدمات -->
+      <div id="ratesTabContent_rates" style="display: ${activeTab === 'rates' ? 'block' : 'none'};">
+        <div class="finance-card" style="padding:16px 20px; margin-bottom:20px; border-top-color:var(--primary); display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:14px;">
+          <div style="display:flex; align-items:center; gap:12px; width:100%; max-width:420px;">
+            <div class="input-with-icon" style="flex:1;">
+              <i class="fa-solid fa-magnifying-glass icon-prefix"></i>
+              <input type="text" id="serviceSearchInput" class="form-control" placeholder="ابحث عن خدمة (يمن موبايل، يو، عدن نت، ببجي)..." oninput="app.filterRatesCards(this.value)" style="padding-right:34px;" />
+            </div>
+          </div>
+        </div>
+
+        <div class="rates-grid" id="servicesRatesGrid">
+          ${services.map(svc => {
+            const generalVal = rates[svc.key] !== undefined ? rates[svc.key] : 0;
+            const vipVal = vipRates[svc.key] !== undefined ? vipRates[svc.key] : 0;
+            return `
+              <div class="service-rate-card" data-service-key="${svc.key}" data-service-name="${svc.label}">
+                <div class="service-logo-box">
+                  <img src="${svc.image}" alt="${svc.label}" class="service-logo-img" onerror="this.src='assets/images/logo.jpg'" />
+                </div>
+                <div class="service-rate-info">
+                  <div class="service-rate-title">
+                    <span>${svc.label}</span>
+                    <span class="badge" style="font-size:10px; background:rgba(0,0,0,0.04); color:var(--text-muted); padding:2px 6px;">${svc.unit}</span>
+                  </div>
+                  <div class="service-rate-sub" title="${svc.sub}">${svc.sub}</div>
+                  <div class="service-rate-inputs">
+                    <div class="rate-input-group">
+                      <label class="rate-input-label">النسبة العامة</label>
+                      <div class="rate-input-wrapper">
+                        <input type="number" step="any" min="0" class="rate-input-field rate-field-general" id="rate_${svc.key}" value="${generalVal}" data-key="${svc.key}" />
+                        <span class="rate-unit-suffix">${svc.unit}</span>
+                      </div>
+                    </div>
+
+                    <div class="rate-input-group">
+                      <label class="rate-input-label">
+                        <span class="vip-badge-tag"><i class="fa-solid fa-crown" style="font-size:8px;"></i> VIP</span>
+                      </label>
+                      <div class="rate-input-wrapper">
+                        <input type="number" step="any" min="0" class="rate-input-field rate-field-vip" id="vip_${svc.key}" value="${vipVal}" data-key="${svc.key}" style="border-color:#fde68a; background:rgba(254,243,199,0.25);" />
+                        <span class="rate-unit-suffix" style="color:#d97706;">${svc.unit}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <!-- محتوى التبويب 2: أرقام VIP -->
+      <div id="ratesTabContent_vip" style="display: ${activeTab === 'vip' ? 'block' : 'none'};">
+        <div style="display:grid; grid-template-columns: 1fr; gap:20px;">
+          <!-- بطاقة أرقام VIP -->
+          <div class="finance-card" style="border-top-color:#f59e0b; padding:24px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
+              <div>
+                <h3 style="margin:0 0 4px 0; font-size:16px; font-weight:700; display:flex; align-items:center; gap:8px;">
+                  <i class="fa-solid fa-crown" style="color:#f59e0b;"></i> أرقام كبار العملاء المعتمدة (VIP)
+                </h3>
+                <span style="font-size:12px; color:var(--text-muted);">
+                  أي عميل مسجل بهاتف من هذه القائمة سيتم تطبيق نسب الـ VIP عليه تلقائياً في تطبيقه لحظة بلحظة.
+                </span>
+              </div>
+              <span class="badge" style="background:#fef3c7; color:#b45309; font-weight:800; padding:6px 12px; border-radius:20px;">
+                ${vipNumbers.length} أرقام مسجلة
+              </span>
+            </div>
+
+            <!-- إضافة رقم جديد -->
+            <div style="display:flex; gap:10px; margin-bottom:20px; max-width:500px;">
+              <input type="text" id="newVipNumberInput" class="form-control" placeholder="أدخل رقم هاتف العميل (مثلاً: 770000000)" style="direction:ltr; text-align:left;" onkeypress="if(event.key==='Enter') app.addVipNumber()" />
+              <button class="btn-primary" onclick="app.addVipNumber()" style="background:#f59e0b; border-color:#f59e0b; font-weight:700; white-space:nowrap; padding:9px 18px;">
+                <i class="fa-solid fa-plus"></i> إضافة رقم VIP
+              </button>
+            </div>
+
+            <!-- عرض الأرقام المسجلة -->
+            <div class="vip-numbers-container" id="vipNumbersContainer">
+              ${vipNumbers.length === 0 ? `
+                <div style="padding:20px; color:var(--text-muted); font-size:13px;">لا توجد أرقام VIP مضافة حالياً. يمكنك إضافة أول رقم من الحقل أعلاه.</div>
+              ` : vipNumbers.map((phone) => `
+                <div class="vip-number-pill">
+                  <i class="fa-solid fa-crown" style="color:#f59e0b; font-size:12px;"></i>
+                  <span style="direction:ltr; font-family:monospace; font-size:14px;">${phone}</span>
+                  <button class="vip-number-remove-btn" onclick="app.removeVipNumber('${phone}')" title="حذف الرقم">
+                    <i class="fa-solid fa-xmark"></i>
+                  </button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- محتوى التبويب 3: إعدادات وتحديث التطبيق -->
+      <div id="ratesTabContent_update" style="display: ${activeTab === 'update' ? 'block' : 'none'};">
+        <div style="display:grid; grid-template-columns: 1.2fr 0.8fr; gap:24px;">
+          <!-- نموذج إعدادات التحديث -->
+          <div class="finance-card" style="border-top-color:#8b5cf6; padding:24px;">
+            <div style="margin-bottom:20px;">
+              <h3 style="margin:0 0 4px 0; font-size:16px; font-weight:700; display:flex; align-items:center; gap:8px;">
+                <i class="fa-solid fa-mobile-screen-button" style="color:#8b5cf6;"></i> إعدادات الإصدار والتحديث السحابي
+              </h3>
+              <span style="font-size:12px; color:var(--text-muted);">
+                تتحكم هذه الإعدادات مباشرة في ظهور شاشة التحديث الإجباري أو التنبيه على هواتف جميع العملاء في الوقت الفعلي.
+              </span>
+            </div>
+
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px; margin-bottom:18px;">
+              <div class="login-field" style="margin:0;">
+                <label style="font-size:13px; font-weight:700; margin-bottom:6px; display:block;">
+                  رقم أحدث إصدار (Latest Version) *
+                </label>
+                <input type="text" id="updateLatestVersion" class="form-control" value="${appUpdate.latest_version || '1.0.0'}" placeholder="مثلاً: 1.0.0 أو 1.1.0" style="direction:ltr; text-align:left; font-weight:700;" oninput="app.updatePreviewFromInputs()" />
+                <span style="font-size:11px; color:var(--text-muted); margin-top:4px; display:block;">إذا كان رقم الإصدار هنا أكبر من إصدار جهاز العميل فسيطلب منه التحديث.</span>
+              </div>
+
+              <div class="login-field" style="margin:0;">
+                <label style="font-size:13px; font-weight:700; margin-bottom:6px; display:block;">
+                  التحديث الإلزامي (Force Update)
+                </label>
+                <div style="display:flex; align-items:center; gap:12px; margin-top:8px;">
+                  <label class="switch-toggle-label">
+                    <input type="checkbox" id="updateForceToggle" ${appUpdate.force_update ? 'checked' : ''} onchange="app.updatePreviewFromInputs()" />
+                    <span class="switch-slider"></span>
+                  </label>
+                  <span id="forceUpdateStatusLabel" style="font-size:13px; font-weight:700; color:${appUpdate.force_update ? '#ef4444' : '#10b981'};">
+                    ${appUpdate.force_update ? 'إلزامي (قفل التطبيق)' : 'اختياري (تنبيه فقط)'}
+                  </span>
+                </div>
+                <span style="font-size:11px; color:var(--text-muted); margin-top:4px; display:block;">عند تفعيله، لن يتمكن أي مستخدم من الدخول للتطبيق حتى يقوم بتحديثه.</span>
+              </div>
+            </div>
+
+            <div class="login-field" style="margin-bottom:16px;">
+              <label style="font-size:13px; font-weight:700; margin-bottom:6px; display:block;">عنوان نافذة التحديث (Title) *</label>
+              <input type="text" id="updateTitle" class="form-control" value="${appUpdate.title || 'تحديث جديد !'}" placeholder="مثلاً: تحديث جديد متوفر !" oninput="app.updatePreviewFromInputs()" />
+            </div>
+
+            <div class="login-field" style="margin-bottom:16px;">
+              <label style="font-size:13px; font-weight:700; margin-bottom:6px; display:block;">رسالة التحديث للعميل (Message) *</label>
+              <textarea id="updateMessage" class="form-control" rows="3" placeholder="اكتب رسالة التحديث التي ستظهر للعميل في هاتفه..." style="resize:vertical;" oninput="app.updatePreviewFromInputs()">${appUpdate.message || ''}</textarea>
+            </div>
+
+            <div class="login-field" style="margin-bottom:20px;">
+              <label style="font-size:13px; font-weight:700; margin-bottom:6px; display:block;">رابط المتجر أو صفحة التحميل (Play Store URL) *</label>
+              <input type="text" id="updatePlayStoreUrl" class="form-control" value="${appUpdate.play_store_url || appUpdate.playStoreUrl || 'https://play.google.com/store/apps/details?id=com.alqahoum.app'}" placeholder="رابط التحميل المباشر..." style="direction:ltr; text-align:left;" oninput="app.updatePreviewFromInputs()" />
+            </div>
+
+            <div style="display:flex; justify-content:flex-end;">
+              <button class="btn-primary" onclick="app.saveAppConfigToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:10px 24px; font-weight:700;">
+                <i class="fa-solid fa-floppy-disk" style="margin-left:6px;"></i> حفظ إعدادات التحديث في فايربيس
+              </button>
+            </div>
+          </div>
+
+          <!-- معاينة شاشة الهاتف المباشرة (Live Mockup Preview) -->
+          <div class="finance-card" style="border-top-color:#0284c7; padding:20px; display:flex; flex-direction:column; align-items:center;">
+            <div style="width:100%; margin-bottom:14px; text-align:right;">
+              <h4 style="margin:0 0 2px 0; font-size:14px; font-weight:700;">
+                <i class="fa-solid fa-eye" style="color:#0284c7; margin-left:6px;"></i> معاينة مباشرة لشاشة العميل
+              </h4>
+              <span style="font-size:11px; color:var(--text-muted);">هكذا ستظهر شاشة التحديث على تطبيق هواتف المستخدمين:</span>
+            </div>
+
+            <!-- إطار الجوال Mockup -->
+            <div style="width:280px; border-radius:32px; border:8px solid #1e293b; background:#ffffff; box-shadow:0 12px 35px rgba(0,0,0,0.18); overflow:hidden; padding:28px 18px; text-align:center; position:relative;">
+              <div style="width:50px; height:4px; background:#e2e8f0; border-radius:4px; margin:0 auto 20px auto;"></div>
+
+              <div style="width:68px; height:68px; margin:0 auto 14px auto; border-radius:20px; background:linear-gradient(135deg, #B20443, #7A002C); display:flex; align-items:center; justify-content:center; box-shadow:0 6px 18px rgba(178,4,67,0.3);">
+                <i class="fa-solid fa-cloud-arrow-down" style="font-size:32px; color:#ffffff;"></i>
+              </div>
+
+              <h3 id="previewTitle" style="font-size:17px; font-weight:800; color:#0f172a; margin:0 0 6px 0;">${appUpdate.title || 'تحديث جديد !'}</h3>
+              <div style="display:inline-block; background:rgba(178,4,67,0.1); color:#B20443; padding:2px 10px; border-radius:12px; font-size:11px; font-weight:800; margin-bottom:12px;" id="previewVersionBadge">
+                الإصدار الجديد: ${appUpdate.latest_version || '1.0.0'}
+              </div>
+
+              <p id="previewMessage" style="font-size:12px; color:#64748b; line-height:1.6; margin:0 0 20px 0; min-height:50px; text-align:center;">
+                ${appUpdate.message || 'يرجى تحديث التطبيق إلى أحدث إصدار...'}
+              </p>
+
+              <button style="width:100%; background:#B20443; color:#ffffff; border:none; padding:11px; border-radius:12px; font-weight:700; font-size:13px; margin-bottom:8px; cursor:pointer;">
+                <i class="fa-brands fa-google-play" style="margin-left:4px;"></i> تحديث التطبيق الآن
+              </button>
+
+              <div id="previewForceNotice" style="font-size:11px; font-weight:700; color:${appUpdate.force_update ? '#ef4444' : '#10b981'};">
+                ${appUpdate.force_update ? 'تحديث إجباري لمتابعة الاستخدام' : 'تحديث اختياري متوفر'}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  switchRatesTab(tabId) {
+    this.currentRatesTab = tabId;
+    ['rates', 'vip', 'update'].forEach(t => {
+      const el = document.getElementById(`ratesTabContent_${t}`);
+      if (el) el.style.display = (t === tabId) ? 'block' : 'none';
+    });
+    document.querySelectorAll('.rates-tab-btn').forEach(btn => {
+      const clickAttr = btn.getAttribute('onclick') || '';
+      btn.classList.toggle('active', clickAttr.includes(`'${tabId}'`));
+    });
+  }
+
+  filterRatesCards(query) {
+    const q = (query || '').toLowerCase().trim();
+    document.querySelectorAll('.service-rate-card').forEach(card => {
+      const name = (card.dataset.serviceName || '').toLowerCase();
+      const key = (card.dataset.serviceKey || '').toLowerCase();
+      const match = !q || name.includes(q) || key.includes(q);
+      card.style.display = match ? 'flex' : 'none';
+    });
+  }
+
+  quickSetAllRates(targetType, value) {
+    const selector = targetType === 'rates' ? '.rate-field-general' : '.rate-field-vip';
+    document.querySelectorAll(selector).forEach(inp => {
+      inp.value = value;
+    });
+    window.showToast(`تم ضبط جميع النسب ${targetType === 'rates' ? 'العامة' : 'VIP'} على ${value}% - اضغط حفظ لتطبيقها في فايربيس`, 'info');
+  }
+
+  addVipNumber() {
+    const inp = document.getElementById('newVipNumberInput');
+    if (!inp) return;
+    const raw = inp.value.trim();
+    const clean = raw.replace(/[^0-9]/g, '');
+    if (!clean || clean.length < 8) {
+      window.showToast('يرجى إدخال رقم هاتف صحيح ومكتمل', 'warning');
+      return;
+    }
+    if (!this.appConfigData) this.appConfigData = {};
+    if (!Array.isArray(this.appConfigData.vip_numbers)) this.appConfigData.vip_numbers = [];
+
+    if (this.appConfigData.vip_numbers.includes(clean)) {
+      window.showToast('هذا الرقم مضاف مسبقاً في قائمة كبار العملاء', 'info');
+      return;
+    }
+
+    this.appConfigData.vip_numbers.push(clean);
+    inp.value = '';
+    window.showToast(`تمت إضافة الرقم ${clean} لقائمة VIP - اضغط زر الحفظ لتثبيته في فايربيس`, 'success');
+    this.renderRatesAndUpdateView();
+  }
+
+  removeVipNumber(phone) {
+    if (!this.appConfigData || !Array.isArray(this.appConfigData.vip_numbers)) return;
+    this.appConfigData.vip_numbers = this.appConfigData.vip_numbers.filter(p => String(p) !== String(phone));
+    window.showToast(`تم حذف الرقم ${phone} من قائمة VIP - اضغط حفظ للتأكيد في فايربيس`, 'info');
+    this.renderRatesAndUpdateView();
+  }
+
+  updatePreviewFromInputs() {
+    const ver = document.getElementById('updateLatestVersion')?.value || '1.0.0';
+    const isForce = document.getElementById('updateForceToggle')?.checked || false;
+    const title = document.getElementById('updateTitle')?.value || 'تحديث جديد !';
+    const msg = document.getElementById('updateMessage')?.value || 'يرجى تحديث التطبيق إلى أحدث إصدار...';
+
+    const lbl = document.getElementById('forceUpdateStatusLabel');
+    if (lbl) {
+      lbl.innerText = isForce ? 'إلزامي (قفل التطبيق)' : 'اختياري (تنبيه فقط)';
+      lbl.style.color = isForce ? '#ef4444' : '#10b981';
+    }
+
+    const pTitle = document.getElementById('previewTitle');
+    if (pTitle) pTitle.innerText = title;
+
+    const pBadge = document.getElementById('previewVersionBadge');
+    if (pBadge) pBadge.innerText = `الإصدار الجديد: ${ver}`;
+
+    const pMsg = document.getElementById('previewMessage');
+    if (pMsg) pMsg.innerText = msg;
+
+    const pNotice = document.getElementById('previewForceNotice');
+    if (pNotice) {
+      pNotice.innerText = isForce ? 'تحديث إجباري لمتابعة الاستخدام' : 'تحديث اختياري متوفر';
+      pNotice.style.color = isForce ? '#ef4444' : '#10b981';
+    }
+  }
+
+  async saveAppConfigToFirebase(btn) {
+    if (!this.appConfigData) this.appConfigData = {};
+
+    // 1. جمع نسب الخدمات العامة و VIP
+    const rates = {};
+    const vipRates = {};
+
+    document.querySelectorAll('.rate-field-general').forEach(inp => {
+      const key = inp.dataset.key;
+      const num = parseFloat(inp.value);
+      rates[key] = isNaN(num) ? 0 : num;
+    });
+
+    document.querySelectorAll('.rate-field-vip').forEach(inp => {
+      const key = inp.dataset.key;
+      const num = parseFloat(inp.value);
+      vipRates[key] = isNaN(num) ? 0 : num;
+    });
+
+    this.appConfigData.rates = rates;
+    this.appConfigData.vip_rates = vipRates;
+
+    // 2. جمع إعدادات التحديث إذا كان الحقول موجودة في DOM
+    const verInp = document.getElementById('updateLatestVersion');
+    if (verInp) {
+      const isForce = document.getElementById('updateForceToggle')?.checked || false;
+      const title = document.getElementById('updateTitle')?.value || 'تحديث جديد !';
+      const msg = document.getElementById('updateMessage')?.value || '';
+      const playUrl = document.getElementById('updatePlayStoreUrl')?.value || 'https://play.google.com/store/apps/details?id=com.alqahoum.app';
+
+      this.appConfigData.app_update = {
+        latest_version: verInp.value.trim() || '1.0.0',
+        force_update: isForce,
+        title: title.trim(),
+        message: msg.trim(),
+        play_store_url: playUrl.trim()
+      };
+    }
+
+    if (!Array.isArray(this.appConfigData.vip_numbers)) {
+      this.appConfigData.vip_numbers = [];
+    }
+
+    if (!this.appConfigData.custom_rates) {
+      this.appConfigData.custom_rates = {};
+    }
+
+    // 3. الحفظ في فايربيس
+    const oldBtnHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ في السحابة...';
+      btn.disabled = true;
+    }
+
+    try {
+      await this.firebase.saveAppConfig(this.appConfigData);
+      window.showToast('تم حفظ وتطبيق جميع النسب وإعدادات التحديث بنجاح في Firebase Lineage!', 'success');
+      if (btn) {
+        btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> تم الحفظ بنجاح!';
+        btn.style.background = '#10b981';
+        btn.style.borderColor = '#10b981';
+        setTimeout(() => {
+          btn.innerHTML = oldBtnHtml;
+          btn.style.background = '';
+          btn.style.borderColor = '';
+          btn.disabled = false;
+        }, 2200);
+      }
+    } catch (err) {
+      window.showToast(err.message || 'فشل حفظ الإعدادات في فايربيس', 'error');
+      if (btn) {
+        btn.innerHTML = oldBtnHtml;
+        btn.disabled = false;
+      }
     }
   }
 }

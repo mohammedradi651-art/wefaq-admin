@@ -163,6 +163,10 @@ class ProviderService {
       state.accounts.providerConfig.lastBalanceSync = new Date().toISOString();
       this.engine.saveState(state);
 
+      if (window.firebaseService && window.firebaseService._summaryLoaded && typeof window.firebaseService.saveFinanceSummary === 'function') {
+        window.firebaseService.saveFinanceSummary({ providerBalance: newBalance }).catch(() => {});
+      }
+
       return {
         success: true,
         balance: newBalance,
