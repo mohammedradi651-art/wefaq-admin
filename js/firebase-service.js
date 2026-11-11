@@ -1030,65 +1030,121 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
   }
 
   /**
-   * إرسال إشعار سحابي رسمي FCM V1 يوقظ الهاتف حتى لو كان التطبيق مغلقاً تماماً
+   * مرسل موحد لإشعارات FCM V1 السحابية (سواء لموضوع عام أو لجهاز عميل محدد)
+   */
+  async _dispatchFcmV1Message(target, { title, body, type = 'general', data = {}, collapseKey = '', tag = '' }) {
+    const token = await this.getFcmV1AccessToken();
+    const sendUrl = `https://fcm.googleapis.com/v1/projects/${this._fcmV1Config.projectId}/messages:send`;
+
+    const stringData = {
+      title: String(title || '').trim(),
+      body: String(body || '').trim(),
+      type: String(type || 'general'),
+      click_action: 'FLUTTER_NOTIFICATION_CLICK'
+    };
+    if (data && typeof data === 'object') {
+      for (const [k, v] of Object.entries(data)) {
+        if (v !== undefined && v !== null) {
+          stringData[String(k)] = String(v);
+        }
+      }
+    }
+
+    const androidNotif = {
+      channel_id: 'alqahoum_notifications_channel',
+      icon: 'ic_notification',
+      sound: 'default',
+      notification_priority: 'PRIORITY_MAX',
+      default_sound: true,
+      default_vibrate_timings: true,
+      visibility: 'PUBLIC',
+      click_action: 'FLUTTER_NOTIFICATION_CLICK'
+    };
+    if (tag) androidNotif.tag = String(tag);
+
+    const androidConfig = {
+      priority: 'HIGH',
+      notification: androidNotif
+    };
+    if (collapseKey) androidConfig.collapse_key = String(collapseKey);
+
+    const payload = {
+      message: {
+        ...target,
+        notification: {
+          title: String(title || '').trim(),
+          body: String(body || '').trim()
+        },
+        android: androidConfig,
+        data: stringData
+      }
+    };
+
+    const res = await fetch(sendUrl, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(payload)
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`FCM V1 dispatch failed (${res.status}): ${errText}`);
+    }
+
+    return res.json().catch(() => ({}));
+  }
+
+  /**
+   * إرسال إشعار سحابي رسمي FCM V1 عام لجميع الأجهزة يوقظ الهاتف حتى لو كان التطبيق مغلقاً
    */
   async sendFcmV1PushNotification({ title, body, type = 'general' }) {
     try {
-      const token = await this.getFcmV1AccessToken();
-      const sendUrl = `https://fcm.googleapis.com/v1/projects/${this._fcmV1Config.projectId}/messages:send`;
-
-      const createMsgPayload = (target) => ({
-        message: {
-          ...target,
-          notification: {
-            title: title.trim(),
-            body: body.trim()
-          },
-          android: {
-            priority: 'HIGH',
-            collapse_key: 'alqahoum_broadcast',
-            notification: {
-              channel_id: 'alqahoum_notifications_channel',
-              tag: 'alqahoum_broadcast',
-              icon: 'ic_notification',
-              sound: 'default',
-              notification_priority: 'PRIORITY_MAX',
-              default_sound: true,
-              default_vibrate_timings: true,
-              visibility: 'PUBLIC',
-              click_action: 'FLUTTER_NOTIFICATION_CLICK'
-            }
-          },
-          data: {
-            title: title.trim(),
-            body: body.trim(),
-            type: type || 'general',
-            click_action: 'FLUTTER_NOTIFICATION_CLICK'
-          }
-        }
-      });
-
-      // إرسال رسالة واحدة موحدة للموضوع العام لجميع الأجهزة مع منع التكرار
-      const res = await fetch(sendUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(createMsgPayload({ topic: 'all_users' }))
-      });
-
-      if (!res.ok) {
-        const errText = await res.text();
-        console.warn('FCM Topic dispatch warning:', res.status, errText);
-      } else {
-        const resData = await res.json();
-        console.log('FCM single broadcast dispatched OK:', resData.name);
-      }
+      const resData = await this._dispatchFcmV1Message(
+        { topic: 'all_users' },
+        { title, body, type, collapseKey: 'alqahoum_broadcast', tag: 'alqahoum_broadcast' }
+      );
+      console.log('FCM single broadcast dispatched OK:', resData?.name);
     } catch (e) {
       console.warn('FCM V1 push dispatch error:', e);
       throw e;
     }
+  }
+
+  /**
+   * إرسال إشعار سحابي مباشر FCM V1 لهاتف عميل محدد عبر fcmToken
+   */
+  async sendPersonalFcmPush(uid, { title, body, type = 'general', data = {}, fcmToken = '' }) {
+    if (!uid) return { skipped: true };
+    let targetToken = String(fcmToken || '').trim();
+
+    if (!targetToken) {
+      try {
+        const userRes = await fetch(`${this.baseUrl}/users/${uid}?key=${this.apiKey}`);
+        if (userRes.ok) {
+          const userDoc = await userRes.json();
+          targetToken = String(userDoc.fields?.fcmToken?.stringValue || '').trim();
+        }
+      } catch (_) {}
+    }
+
+    if (!targetToken) {
+      const cust = (this.engine?.getState?.()?.customers || []).find(
+        c => String(c.id) === String(uid) || String(c.uid) === String(uid)
+      );
+      targetToken = String(cust?.fcmToken || '').trim();
+    }
+
+    if (!targetToken) {
+      return { skipped: true, reason: 'no_fcm_token' };
+    }
+
+    return this._dispatchFcmV1Message(
+      { token: targetToken },
+      { title, body, type, data, tag: `personal_${Date.now()}` }
+    );
   }
 
   /**
@@ -1439,73 +1495,6 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
   }
 
   /**
-   * إرسال إشعار شخصي لحساب عميل محدد في users/{uid}/notifications/{uid}
-   */
-  async sendPersonalNotification(uid, { title, body, type = 'deposit_approved', data = {} }) {
-    if (!uid) return;
-    try {
-      const url = `${this.baseUrl}/users/${uid}/notifications/${uid}?key=${this.apiKey}`;
-      let list = [];
-      try {
-        const res = await fetch(url);
-        if (res.ok) {
-          const doc = await res.json();
-          const rawItems = doc.fields?.notifications?.arrayValue?.values || [];
-          rawItems.forEach(itemVal => {
-            const item = this._fromFirestoreValue(itemVal);
-            if (item) list.push(item);
-          });
-        }
-      } catch (_) {}
-
-      const notifId = `n_${Date.now()}`;
-      list.unshift({
-        id: notifId,
-        title: title.trim(),
-        body: body.trim(),
-        type: type,
-        isRead: false,
-        createdAt: this._yemenIso(),
-        data: data
-      });
-
-      if (list.length > 35) {
-        list = list.slice(0, 35);
-      }
-
-      const unreadCount = list.filter(n => !n.isRead).length;
-
-      await fetch(url, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fields: {
-            userId: { stringValue: uid },
-            notifications: this._toFirestoreValue(list),
-            unreadCount: { integerValue: String(unreadCount) },
-            updatedAt: { timestampValue: new Date().toISOString() }
-          }
-        })
-      });
-    } catch (e) {
-      console.warn('Failed to send personal notification from control panel:', e);
-    }
-  }
-
-  /**
-   * إرسال إشعار رفض طلب الإيداع للعميل مع توضيح سبب الرفض
-   */
-  async rejectCustomerDeposit(uid, { amount, reason }) {
-    if (!uid) return;
-    return this.sendPersonalNotification(uid, {
-      title: 'رفض طلب الإيداع',
-      body: `تم رفض طلب الإيداع بمبلغ ${Number(amount).toLocaleString()} ريال. سبب الرفض: ${reason || 'بيانات الحوالة غير مطابقة'}.`,
-      type: 'deposit_rejected',
-      data: { amount: Number(amount), reason: reason }
-    });
-  }
-
-  /**
    * سحب من رصيد عميل وتحديثه مباشرة في قاعدة بيانات فايربيس
    */
   async withdrawCustomerBalance({ customerId, amount, reason, destination = 'cash', bankId = null, executor = 'المدير العام' }) {
@@ -1654,9 +1643,9 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
   }
 
   /**
-   * إرسال إشعار شخصي لحساب عميل محدد في users/{uid}/notifications/{uid}
+   * إرسال إشعار شخصي لحساب عميل محدد في users/{uid}/notifications/{uid} + إشعار سحابي FCM Push لهاتفه
    */
-  async sendPersonalNotification(uid, { title, body, type = 'deposit_approved', data = {} }) {
+  async sendPersonalNotification(uid, { title, body, type = 'deposit_approved', data = {}, fcmToken = '' }) {
     if (!uid) return;
     try {
       const url = `${this.baseUrl}/users/${uid}/notifications/${uid}?key=${this.apiKey}`;
@@ -1702,6 +1691,15 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
           }
         })
       });
+
+      // إرسال الإشعار السحابي FCM V1 لهاتف العميل مباشرة لإيقاظ التطبيق في الخلفية
+      await this.sendPersonalFcmPush(uid, {
+        title,
+        body,
+        type,
+        data,
+        fcmToken
+      }).catch(e => console.warn('Could not send FCM V1 personal push:', e));
     } catch (e) {
       console.warn('Failed to send personal notification from control panel:', e);
     }
@@ -2518,12 +2516,13 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
 
     await this.saveFinanceSummary({ banksTotal }).catch(() => null);
 
-    this.sendPersonalNotification(uid, {
+    await this.sendPersonalNotification(uid, {
       title: 'قبول طلب الإيداع',
       body: `تمت الموافقة على طلب التغذية بمبلغ ${amount.toLocaleString()} ريال وإضافته إلى رصيدك. رصيدك الحالي: ${newBalance.toLocaleString()} ريال.`,
       type: 'deposit_approved',
-      data: { amount, newBalance, trxId: String(opId) }
-    }).catch(() => null);
+      data: { amount, newBalance, trxId: String(opId) },
+      fcmToken: (uf.fcmToken?.stringValue || '').trim()
+    });
 
     return {
       success: true,
@@ -2580,7 +2579,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     if (!patchHistRes.ok) throw new Error(`فشل تحديث حالة الطلب (${patchHistRes.status})`);
 
     await this._syncDepositRequestDoc(uid, opId, 'rejected');
-    this.rejectCustomerDeposit(uid, { amount, reason }).catch(() => null);
+    await this.rejectCustomerDeposit(uid, { amount, reason });
 
     return { success: true, amount };
   }
