@@ -118,15 +118,21 @@
         return window.toEnglishDigits(res);
       };
 
-      // 4. Continuous DOM scanner to ensure any injected text uses English numbers
+      // 4. Continuous DOM scanner to ensure any injected text uses English numbers safely without freezing
+      let isConverting = false;
       function convertTextNode(node) {
-        if (!node) return;
+        if (!node || isConverting) return;
         if (node.nodeType === Node.TEXT_NODE) {
           if (/[٠-٩]/.test(node.nodeValue)) {
-            node.nodeValue = window.toEnglishDigits(node.nodeValue);
+            isConverting = true;
+            try {
+              node.nodeValue = window.toEnglishDigits(node.nodeValue);
+            } finally {
+              isConverting = false;
+            }
           }
         } else if (node.nodeType === Node.ELEMENT_NODE) {
-          if (node.tagName === 'SCRIPT' || node.tagName === 'STYLE') return;
+          if (node.tagName === 'SCRIPT' || node.tagName === 'STYLE' || node.tagName === 'NOSCRIPT' || node.tagName === 'LINK') return;
           for (let i = 0; i < node.childNodes.length; i++) {
             convertTextNode(node.childNodes[i]);
           }
@@ -136,20 +142,17 @@
       document.addEventListener('DOMContentLoaded', function () {
         convertTextNode(document.body);
         const observer = new MutationObserver(function (mutations) {
+          if (isConverting) return;
           for (let m = 0; m < mutations.length; m++) {
             const mut = mutations[m];
             if (mut.type === 'childList') {
               for (let i = 0; i < mut.addedNodes.length; i++) {
                 convertTextNode(mut.addedNodes[i]);
               }
-            } else if (mut.type === 'characterData') {
-              if (/[٠-٩]/.test(mut.target.nodeValue)) {
-                mut.target.nodeValue = window.toEnglishDigits(mut.target.nodeValue);
-              }
             }
           }
         });
-        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        observer.observe(document.body, { childList: true, subtree: true });
       });
     })();
   </script>

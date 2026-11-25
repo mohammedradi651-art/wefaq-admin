@@ -77,19 +77,19 @@ body.dark-mode {
   --primary-light: rgba(225, 29, 72, 0.2);
   --primary-border: rgba(225, 29, 72, 0.4);
 
-  --bg-app: #0B0F19;
-  --bg-card: #151D2C;
-  --bg-sidebar: #111827;
-  --bg-topbar: rgba(21, 29, 44, 0.95);
-  --bg-subtle: #1E293B;
+  --bg-app: #111827;
+  --bg-card: #1F2937;
+  --bg-sidebar: #1A2232;
+  --bg-topbar: rgba(31, 41, 55, 0.95);
+  --bg-subtle: #283346;
 
   --text-main: #FFFFFF;     /* أبيض ناصع 100% للعناوين والأرقام */
   --text-body: #E2E8F0;     /* رمادي فاتح مقروء جداً للنصوص */
   --text-muted: #94A3B8;    /* رمادي متوسط واضح */
   --text-light: #64748B;
 
-  --border-light: #243048;
-  --border-card: #28354F;
+  --border-light: #2D3748;
+  --border-card: #374151;
   --shadow-card: 0 2px 5px rgba(0, 0, 0, 0.5);
   --shadow-hover: 0 8px 20px rgba(0, 0, 0, 0.6);
 
@@ -138,7 +138,7 @@ body.dark-mode {
 
 body {
   direction: rtl;
-  background-color: var(--bg-app);
+  background-color: var(--bg-app) !important;
   color: var(--text-body);
   font-size: 14px;
   line-height: 1.6;

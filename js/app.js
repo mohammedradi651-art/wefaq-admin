@@ -578,10 +578,20 @@ class AppController {
     return 'completed';
   }
 
+  escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   renderStatementTableRows(ops = [], { showCustomer = false, customerUid = '', emptyText = 'لا توجد أي حركات مسجلة' } = {}) {
     const colCount = showCustomer ? 9 : 8;
     if (!ops || ops.length === 0) {
-      return `<tr><td colspan="${colCount}" style="text-align:center; color:var(--text-muted); padding:28px;">${emptyText}</td></tr>`;
+      return `<tr><td colspan="${colCount}" style="text-align:center; color:var(--text-muted); padding:28px;">${this.escapeHtml(emptyText)}</td></tr>`;
     }
     return ops.map(op => {
       const statusKey = this.getOperationStatusKey(op);
@@ -620,20 +630,21 @@ class AppController {
 
       const currentBalVal = Number(op.sourceBalanceAfter !== undefined ? op.sourceBalanceAfter : (op.sourceBalanceBefore || 0));
       const cleanCustName = String(op.customerName || op.sourceName || '—').replace(/^العميل:\s*/, '').trim() || '—';
+      const cleanDest = this.escapeHtml(op.destinationName || op.notes || '—');
 
       return `
         <tr>
-          <td style="font-size:11px; white-space:nowrap;">${op.date || '—'}</td>
-          ${showCustomer ? `<td style="white-space:nowrap; font-weight:700; color:var(--text-main);">${cleanCustName}</td>` : ''}
-          <td style="white-space:normal; font-weight:700; color:var(--text-main);">${op.typeName || '—'}</td>
+          <td style="font-size:11px; white-space:nowrap;">${this.escapeHtml(op.date || '—')}</td>
+          ${showCustomer ? `<td style="white-space:nowrap; font-weight:700; color:var(--text-main);">${this.escapeHtml(cleanCustName)}</td>` : ''}
+          <td style="white-space:normal; font-weight:700; color:var(--text-main);">${this.escapeHtml(op.typeName || '—')}</td>
           <td style="font-weight:800; white-space:nowrap; color:${amountColor};">
             ${amountPrefix}${Number(op.amount || 0).toLocaleString()} ريال
           </td>
           <td style="font-size:11.5px; font-weight:700; white-space:nowrap;">${currentBalVal.toLocaleString()}</td>
           <td style="font-size:11.5px; white-space:nowrap;">${statusHtml}</td>
-          <td style="font-size:11.5px; white-space:normal; word-break:break-word; min-width:200px;">${op.destinationName || op.notes || '—'}</td>
-          <td style="font-family:monospace; font-size:11px; color:var(--text-muted); white-space:nowrap;">${op.trxId || op.id || '—'}</td>
-          <td style="font-family:monospace; font-size:11px; color:var(--text-main); white-space:nowrap;">${op.targetPhone || '—'}</td>
+          <td style="font-size:11.5px; white-space:normal; word-break:break-word; min-width:200px;">${cleanDest}</td>
+          <td style="font-family:monospace; font-size:11px; color:var(--text-muted); white-space:nowrap;">${this.escapeHtml(op.trxId || op.id || '—')}</td>
+          <td style="font-family:monospace; font-size:11px; color:var(--text-main); white-space:nowrap;">${this.escapeHtml(op.targetPhone || '—')}</td>
         </tr>
       `;
     }).join('');
@@ -958,9 +969,9 @@ class AppController {
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; padding-bottom:14px; border-bottom:1px solid var(--border-light); flex-wrap:wrap; gap:12px;">
         <div>
           <div style="display:flex; align-items:center; gap:8px;">
-            <h2 style="font-size:18px; font-weight:800; color:var(--text-main); margin:0;">${customer.name}</h2>
+            <h2 style="font-size:18px; font-weight:800; color:var(--text-main); margin:0;">${this.escapeHtml(customer.name)}</h2>
           </div>
-          <span style="font-size:12px; color:var(--text-muted); margin-top:4px; display:inline-block;">رقم الجوال: <strong>${customer.phone || '—'}</strong> | حساب رقم: <strong>${customer.accountNumber || '—'}</strong></span>
+          <span style="font-size:12px; color:var(--text-muted); margin-top:4px; display:inline-block;">رقم الجوال: <strong>${this.escapeHtml(customer.phone || '—')}</strong> | حساب رقم: <strong>${this.escapeHtml(customer.accountNumber || '—')}</strong></span>
         </div>
         <div style="text-align:left;">
           <div style="font-size:11px; color:var(--text-muted);">الرصيد الحالي</div>
