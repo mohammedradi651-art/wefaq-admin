@@ -1412,7 +1412,18 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       throw new Error(errData.error?.message || `فشل تحديث الرصيد في فايربيس (${patchRes.status})`);
     }
 
-    // 2. تسجيل العملية حصرياً في مستند history الموحد
+    // 2. تحديد مصدر المال وتسجيل العملية في مستند history الموحد
+    let sourceName = 'الكاش';
+    let matchedBank = null;
+    if (paymentMethod === 'bank' && bankId) {
+      matchedBank = (state.accounts.bankAccounts || []).find(b => b.id === bankId);
+      if (matchedBank) {
+        sourceName = matchedBank.bankName;
+      }
+    }
+    const cleanNote = (notes || '').trim();
+    const formattedNote = cleanNote ? `إيداع عبر ${sourceName} - ${cleanNote}` : `إيداع عبر ${sourceName}`;
+
     const trxId = this._generateRandomOpId();
     const nowYemenIso = this._yemenIso();
     const nowFormatted = this._formatYemenDate(new Date());
@@ -1430,7 +1441,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       newBalance: newBalance,
       status: 'completed',
       date: nowYemenIso,
-      notes: notes || 'شحن رصيد العميل عبر لوحة التحكم',
+      notes: formattedNote,
       receiptNumber: receiptNumber || trxId,
       accountNumber: customer.accountNumber || '',
       clientNumber: customer.accountNumber || ''
@@ -1443,16 +1454,11 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     customer.lastOperationName = 'تغذية رصيد (شحن)';
     customer.lastOperationAt = nowFormatted;
 
-    let sourceName = 'الكاش';
     if (paymentMethod === 'cash') {
       state.accounts.cashBalance = (Number(state.accounts.cashBalance) || 0) + numAmount;
-    } else if (paymentMethod === 'bank' && bankId) {
-      const bank = (state.accounts.bankAccounts || []).find(b => b.id === bankId);
-      if (bank) {
-        bank.balance = (Number(bank.balance) || 0) + numAmount;
-        sourceName = bank.bankName;
-        this.updateBankBalance(bank.id, bank.balance);
-      }
+    } else if (matchedBank) {
+      matchedBank.balance = (Number(matchedBank.balance) || 0) + numAmount;
+      this.updateBankBalance(matchedBank.id, matchedBank.balance);
     }
 
     const newTrx = {
@@ -1471,7 +1477,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       destinationName: `العميل: ${customer.name}`,
       executor: executor,
       receiptNumber: receiptNumber || trxId,
-      notes: notes || 'شحن رصيد',
+      notes: formattedNote,
       description: `شحن رصيد العميل ${customer.name} بمبلغ ${numAmount.toLocaleString()} ريال عبر ${sourceName}`,
       destBalanceBefore: currentBalance,
       destBalanceAfter: newBalance,
@@ -1558,7 +1564,20 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       throw new Error(errData.error?.message || `فشل تحديث الرصيد في فايربيس (${patchRes.status})`);
     }
 
-    // 2. تسجيل العملية حصرياً في مستند history الموحد
+    // 2. تحديد وجهة السحب وتسجيل العملية في مستند history الموحد
+    let destName = 'الكاش';
+    let matchedBank = null;
+    if (destination === 'bank' && bankId) {
+      matchedBank = (state.accounts.bankAccounts || []).find(b => b.id === bankId);
+      if (matchedBank) {
+        destName = matchedBank.bankName;
+      }
+    } else if (destination !== 'cash') {
+      destName = 'تسليم نقدي للعميل';
+    }
+    const cleanReason = (reason || '').trim();
+    const formattedReason = cleanReason ? `سحب عبر ${destName} - ${cleanReason}` : `سحب عبر ${destName}`;
+
     const trxId = this._generateRandomOpId();
     const nowYemenIso = this._yemenIso();
     const nowFormatted = this._formatYemenDate(new Date());
@@ -1576,7 +1595,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       newBalance: newBalance,
       status: 'completed',
       date: nowYemenIso,
-      notes: reason || 'سحب نقدي عبر لوحة التحكم',
+      notes: formattedReason,
       receiptNumber: trxId,
       accountNumber: customer.accountNumber || '',
       clientNumber: customer.accountNumber || ''
@@ -1589,18 +1608,11 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     customer.lastOperationAt = nowFormatted;
 
     // زيادة السيولة النقدية أو البنكية بناءً على وجهة السحب
-    let destName = 'الكاش';
     if (destination === 'cash') {
       state.accounts.cashBalance = (Number(state.accounts.cashBalance) || 0) + numAmount;
-    } else if (destination === 'bank' && bankId) {
-      const bank = (state.accounts.bankAccounts || []).find(b => b.id === bankId);
-      if (bank) {
-        bank.balance = (Number(bank.balance) || 0) + numAmount;
-        destName = bank.bankName;
-        this.updateBankBalance(bank.id, bank.balance);
-      }
-    } else {
-      destName = 'تسليم نقدي للعميل';
+    } else if (matchedBank) {
+      matchedBank.balance = (Number(matchedBank.balance) || 0) + numAmount;
+      this.updateBankBalance(matchedBank.id, matchedBank.balance);
     }
 
     // تسجيل في دفتر العمليات العام

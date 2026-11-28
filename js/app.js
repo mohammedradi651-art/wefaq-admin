@@ -2396,6 +2396,7 @@ class AppController {
     return [
       // الاتصالات الأساسية
       { key: 'yemen_mobile', label: 'يمن موبايل', sub: 'تسديد رصيد وباقات فورجي وثريدجي', image: 'assets/images/mobel.png', category: 'telecom', unit: '%' },
+      { key: 'yemen_mobile_north', label: 'يمن موبايل (بوابة الشمال)', sub: 'تسديد رصيد وباقات وفوري عبر بوابة الشمال', image: 'assets/images/mobel.png', category: 'telecom', unit: '%' },
       { key: 'yemen_4g', label: 'يمن فورجي (4G)', sub: 'سداد فواتير وباقات مودم 4G', image: 'assets/images/g4.png', category: 'telecom', unit: '%' },
       { key: 'you_general', label: 'يو (YOU)', sub: 'شحن فوري وباقات إنترنت', image: 'assets/images/you.png', category: 'telecom', unit: '%' },
       { key: 'you_unified', label: 'يو - رصيد موحد', sub: 'سداد الرصيد الموحد', image: 'assets/images/you.png', category: 'telecom', unit: '%' },
