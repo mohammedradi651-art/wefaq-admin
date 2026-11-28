@@ -332,6 +332,9 @@ class AppController {
       case 'app-config':
         this.renderRatesAndUpdateView();
         break;
+      case 'advanced-commissions':
+        this.renderAdvancedCommissionsView();
+        break;
       default:
         pageContent.innerHTML = this.renderDashboardView();
         this.initDashboardCharts();
@@ -2855,6 +2858,645 @@ class AppController {
         btn.innerHTML = oldBtnHtml;
         btn.disabled = false;
       }
+    }
+  }
+
+  async renderAdvancedCommissionsView() {
+    const pageContent = document.getElementById('pageContentContainer');
+    if (!pageContent) return;
+
+    if (!this._advCommTab) this._advCommTab = 'rates';
+    const activeTab = this._advCommTab;
+
+    pageContent.innerHTML = `
+      <div class="page-header" style="flex-wrap:wrap; gap:16px;">
+        <div class="page-title-box">
+          <h1 style="display:flex; align-items:center; gap:10px;">
+            <i class="fa-solid fa-percent" style="color:var(--primary);"></i> نظام العمولات المتقدم
+          </h1>
+          <span style="font-size:12px; color:var(--text-muted);">إدارة نسب الخدمات في قاعدة البيانات، إرسال الإشعارات اليومية (6 صباحاً)، واعتماد العمولات الشهرية للعملاء.</span>
+        </div>
+        <div class="page-actions-group" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <button class="btn-primary" id="saveAdvRatesBtn" onclick="app.saveAdvancedCommissionRates()" style="background:#B20443; border-color:#B20443; padding:10px 22px; font-weight:700; border-radius:8px; box-shadow:0 4px 14px rgba(178,4,67,0.28); font-size:13px;">
+            <i class="fa-solid fa-floppy-disk" style="margin-left:6px;"></i> حفظ النسب في السحابة
+          </button>
+        </div>
+      </div>
+
+      <div class="rates-tabs-nav">
+        <button class="rates-tab-btn ${activeTab === 'rates' ? 'active' : ''}" onclick="app.switchAdvCommTab('rates')">
+          <i class="fa-solid fa-sliders"></i> نسب الخدمات
+        </button>
+        <button class="rates-tab-btn ${activeTab === 'agents' ? 'active' : ''}" onclick="app.switchAdvCommTab('agents')">
+          <i class="fa-solid fa-users-gear" style="color:#0284c7;"></i> العملاء وتفعيل الوكلاء
+        </button>
+        <button class="rates-tab-btn ${activeTab === 'monthly' ? 'active' : ''}" onclick="app.switchAdvCommTab('monthly')">
+          <i class="fa-solid fa-calendar-check" style="color:#10b981;"></i> اعتماد الشهرية للعملاء
+        </button>
+      </div>
+
+      <!-- تبويب 1: نسب الخدمات -->
+      <div id="advTab_rates" style="display:${activeTab === 'rates' ? 'block' : 'none'};">
+        <div class="finance-card" style="padding:20px; border-top:3px solid var(--primary);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+            <div>
+              <h3 style="margin:0; font-size:15px; font-weight:800;">جدول نسب العمولات (settings/advanced_commissions)</h3>
+              <p style="margin:4px 0 0; font-size:12px; color:var(--text-muted);">اكتب اسم الخدمة والنسبة العشرية (مثال: 0.02 تعني 2%) ثم اضغط حفظ النسب</p>
+            </div>
+            <button class="btn-secondary" onclick="app.addAdvancedCommissionRow()" style="padding:8px 16px; border-radius:8px; font-weight:700; font-size:12.5px;">
+              <i class="fa-solid fa-plus" style="margin-left:5px;"></i> إضافة خدمة جديدة
+            </button>
+          </div>
+          <div style="overflow-x:auto;">
+            <table style="width:100%; border-collapse:collapse;">
+              <thead>
+                <tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
+                  <th style="padding:12px; text-align:right; font-size:13px; color:#334155; width:60%;">اسم الخدمة</th>
+                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:28%;">النسبة (مثال: 0.02)</th>
+                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:12%;">إجراء</th>
+                </tr>
+              </thead>
+              <tbody id="advCommRatesBody">
+                <tr><td colspan="3" style="text-align:center; padding:24px; color:var(--text-muted);">جاري تحميل النسب...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- تبويب 2: العملاء وتفعيل صلاحية الوكيل + عرض اليومية والشهرية -->
+      <div id="advTab_agents" style="display:${activeTab === 'agents' ? 'block' : 'none'};">
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:14px; margin-bottom:18px;">
+          <div class="finance-card" style="padding:16px; border-top:3px solid #0284c7;">
+            <div style="font-size:12px; color:var(--text-muted); font-weight:700;">العملاء المفعلين (وكلاء)</div>
+            <div id="advAgentsEnabledCount" style="font-size:22px; font-weight:900; color:#0284c7; margin-top:4px;">0</div>
+          </div>
+          <div class="finance-card" style="padding:16px; border-top:3px solid #10b981;">
+            <div style="font-size:12px; color:var(--text-muted); font-weight:700;">إجمالي تحصيل العملاء المفعلين</div>
+            <div id="advAgentsTotalCol" style="font-size:22px; font-weight:900; color:#0f172a; margin-top:4px;">0 ر.ي</div>
+          </div>
+          <div class="finance-card" style="padding:16px; border-top:3px solid #B20443;">
+            <div style="font-size:12px; color:var(--text-muted); font-weight:700;">إجمالي عمولة العملاء المفعلين</div>
+            <div id="advAgentsTotalCom" style="font-size:22px; font-weight:900; color:#B20443; margin-top:4px;">0 ر.ي</div>
+          </div>
+        </div>
+
+        <div class="finance-card" style="padding:20px; border-top:3px solid #0284c7; margin-bottom:18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+            <div>
+              <h3 style="margin:0; font-size:15.5px; font-weight:800;">الوكلاء المفعلون في نظام العمولات المتقدم</h3>
+              <p style="margin:4px 0 0; font-size:12px; color:var(--text-muted);">يتم عرض العملاء المفعلين فقط لسرعة الأداء؛ اضغط "إضافة / تفعيل عميل" للبحث وتفعيل عميل جديد.</p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn-secondary" onclick="app.toggleAddAgentSearchPanel()" style="padding:8px 14px; border-radius:8px; font-weight:700;">
+                <i class="fa-solid fa-user-plus" style="margin-left:5px; color:#10b981;"></i> إضافة / تفعيل عميل
+              </button>
+              <button class="btn-primary" onclick="app.loadAdvAgentsOverview(true)" style="padding:8px 14px; border-radius:8px; font-weight:700;">
+                <i class="fa-solid fa-rotate"></i> تحديث
+              </button>
+            </div>
+          </div>
+
+          <!-- لوحة البحث وإضافة عميل جديد -->
+          <div id="advAddAgentSearchBox" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; border-radius:12px; padding:14px; margin-bottom:16px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
+              <input type="text" id="advAgentSearchInput" class="form-control" placeholder="ابحث باسم العميل أو رقم الجوال لتفعيله..." oninput="app.filterAllCustomersForAgentActivation(this.value)" style="max-width:380px;" />
+              <button type="button" onclick="document.getElementById('advAddAgentSearchBox').style.display='none'" style="background:#e2e8f0; border:none; border-radius:8px; padding:7px 14px; font-weight:700; cursor:pointer;">إغلاق</button>
+            </div>
+            <div id="advAddAgentSearchResults" style="max-height:240px; overflow-y:auto;"></div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table style="width:100%; border-collapse:collapse;">
+              <thead>
+                <tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
+                  <th style="padding:11px; text-align:right; font-size:13px;">العميل</th>
+                  <th style="padding:11px; text-align:center; font-size:13px;">صلاحية الوكيل</th>
+                  <th style="padding:11px; text-align:center; font-size:13px;">إجمالي التحصيل</th>
+                  <th style="padding:11px; text-align:center; font-size:13px;">إجمالي العمولة</th>
+                  <th style="padding:11px; text-align:center; font-size:13px;">التفاصيل</th>
+                </tr>
+              </thead>
+              <tbody id="advAgentsTableBody">
+                <tr><td colspan="5" style="text-align:center; padding:22px; color:var(--text-muted);">اضغط على "تحديث البيانات" أو انتظر التحميل...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="advCustomerDetailPanel" style="display:none;"></div>
+      </div>
+
+      <!-- تبويب 3: اعتماد الشهرية -->
+      <div id="advTab_monthly" style="display:${activeTab === 'monthly' ? 'block' : 'none'};">
+        <div class="finance-card" style="padding:22px; border-top:3px solid #10b981;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+            <div>
+              <h3 style="margin:0; font-size:15.5px; font-weight:800;">اعتماد العمولات الشهرية للعملاء المفعلين</h3>
+              <p style="margin:4px 0 0; color:var(--text-muted); font-size:12.5px;">تظهر مباشرة عمولات الشهر الحالي للوكلاء المفعلين للموافقة وإضافتها للرصيد</p>
+            </div>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+              <input type="month" id="advMonthlyTargetInput" class="form-control" style="max-width:180px;" onchange="app.loadMonthlyCommissionsTable()" />
+              <button class="btn-primary" onclick="app.loadMonthlyCommissionsTable()" style="padding:10px 18px; border-radius:8px; font-weight:700;">
+                <i class="fa-solid fa-rotate" style="margin-left:6px;"></i> تحديث الشهر
+              </button>
+            </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table style="width:100%; border-collapse:collapse;">
+              <thead>
+                <tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
+                  <th style="padding:12px; text-align:center; font-size:13px; width:26%;">العميل</th>
+                  <th style="padding:12px; text-align:center; font-size:13px; width:18%;">إجمالي التحصيل</th>
+                  <th style="padding:12px; text-align:center; font-size:13px; width:18%;">العمولة المستحقة</th>
+                  <th style="padding:12px; text-align:center; font-size:13px; width:18%;">الحالة</th>
+                  <th style="padding:12px; text-align:center; font-size:13px; width:20%;">إجراء</th>
+                </tr>
+              </thead>
+              <tbody id="advMonthlyCustomersBody">
+                <tr><td colspan="5" style="text-align:center; padding:24px; color:var(--text-muted);">جاري تحميل عمولات الشهر...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const now = new Date();
+    const mInp = document.getElementById('advMonthlyTargetInput');
+    if (mInp) mInp.value = now.toISOString().slice(0, 7);
+
+    this._advRatesCache = await this.firebase.fetchAdvancedCommissionsConfig();
+    this._renderAdvancedCommissionRows();
+    if (activeTab === 'agents') this.loadAdvAgentsOverview();
+    if (activeTab === 'monthly') this.loadMonthlyCommissionsTable();
+  }
+
+  switchAdvCommTab(tab) {
+    this._advCommTab = tab;
+    ['rates', 'agents', 'monthly'].forEach(t => {
+      const el = document.getElementById(`advTab_${t}`);
+      if (el) el.style.display = t === tab ? 'block' : 'none';
+    });
+    document.querySelectorAll('.rates-tabs-nav .rates-tab-btn').forEach((btn, idx) => {
+      const names = ['rates', 'agents', 'monthly'];
+      btn.classList.toggle('active', names[idx] === tab);
+    });
+    if (tab === 'agents') {
+      this.loadAdvAgentsOverview();
+    } else if (tab === 'monthly') {
+      this.loadMonthlyCommissionsTable();
+    }
+  }
+
+  toggleAddAgentSearchPanel() {
+    const box = document.getElementById('advAddAgentSearchBox');
+    if (!box) return;
+    const next = box.style.display === 'none';
+    box.style.display = next ? 'block' : 'none';
+    if (next) {
+      const inp = document.getElementById('advAgentSearchInput');
+      if (inp) inp.value = '';
+      this.filterAllCustomersForAgentActivation('');
+    }
+  }
+
+  filterAllCustomersForAgentActivation(query) {
+    const container = document.getElementById('advAddAgentSearchResults');
+    if (!container) return;
+    const q = String(query || '').trim().toLowerCase();
+    const customers = this.engine.getState().customers || [];
+    const matches = customers.filter(c => {
+      const name = String(c.name || c.fullName || '').toLowerCase();
+      const phone = String(c.phone || '').toLowerCase();
+      return !q || name.includes(q) || phone.includes(q);
+    }).slice(0, 25);
+
+    if (matches.length === 0) {
+      container.innerHTML = '<div style="text-align:center; padding:12px; color:#64748b;">لا توجد نتائج مطابقة</div>';
+      return;
+    }
+
+    container.innerHTML = matches.map(c => {
+      const uid = c.uid || c.id;
+      const enabled = Boolean(c.agentEnabled || c.isAgent);
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:#fff; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:6px;">
+          <div>
+            <strong>${c.name || c.fullName || 'عميل'}</strong>
+            <span style="color:#64748b; font-size:12px; margin-right:8px;">${c.phone || ''}</span>
+          </div>
+          <button type="button" onclick="app.toggleAgentPermission('${uid}', ${!enabled})" style="background:${enabled ? '#fef2f2' : '#10b981'}; color:${enabled ? '#dc2626' : '#fff'}; border:none; border-radius:8px; padding:6px 12px; font-size:12px; font-weight:700; cursor:pointer;">
+            ${enabled ? 'إلغاء التفعيل' : 'تفعيل كوكيل'}
+          </button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async loadAdvAgentsOverview(forceRefresh = false) {
+    const tbody = document.getElementById('advAgentsTableBody');
+    if (!tbody) return;
+
+    if (forceRefresh) {
+      const freshCustomers = await this.firebase.fetchCustomers(true);
+      if (Array.isArray(freshCustomers)) {
+        const st = this.engine.getState();
+        st.customers = freshCustomers;
+        this.engine.saveState(st);
+      }
+    }
+
+    const rates = this._advRatesCache || await this.firebase.fetchAdvancedCommissionsConfig();
+    const customers = (this.engine.getState().customers || []).filter(c => Boolean(c.agentEnabled || c.isAgent));
+    this._advAgentDetailsMap = {};
+
+    if (customers.length === 0) {
+      const cEl = document.getElementById('advAgentsEnabledCount');
+      const colEl = document.getElementById('advAgentsTotalCol');
+      const comEl = document.getElementById('advAgentsTotalCom');
+      if (cEl) cEl.textContent = '0';
+      if (colEl) colEl.textContent = '0 ر.ي';
+      if (comEl) comEl.textContent = '0 ر.ي';
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:22px; color:#64748b;">لا يوجد عملاء مفعلين حالياً. اضغط على "إضافة / تفعيل عميل" لتفعيل أول وكيل.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:18px;">جاري تحميل بيانات الوكلاء المفعلين...</td></tr>';
+
+    const results = await Promise.all(customers.map(async c => {
+      const uid = c.uid || c.id;
+      if (!uid) return null;
+      const details = await this.firebase.fetchCustomerFullCommissionDetails(uid, rates);
+      return { c, uid, details };
+    }));
+
+    let enabledCount = 0;
+    let enabledColSum = 0;
+    let enabledComSum = 0;
+    const rowsHtml = [];
+
+    for (const item of results) {
+      if (!item) continue;
+      const { c, uid, details } = item;
+      this._advAgentDetailsMap[uid] = { customer: c, details };
+
+      enabledCount++;
+      enabledColSum += details.totalDailyCollection;
+      enabledComSum += details.totalDailyCommission;
+
+      rowsHtml.push(`
+        <tr style="border-bottom:1px solid #f1f5f9;">
+          <td style="padding:10px;"><strong>${c.name || c.fullName || 'عميل'}</strong><br/><small style="color:#64748b;">${c.phone || ''}</small></td>
+          <td style="padding:10px; text-align:center;">
+            <span style="background:#dcfce7; color:#15803d; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:800;">مفعل</span>
+            <button type="button" onclick="app.toggleAgentPermission('${uid}', false)" style="margin-right:8px; background:#fef2f2; color:#dc2626; border:1px solid #fecaca; border-radius:8px; padding:5px 10px; font-size:11.5px; font-weight:700; cursor:pointer;">
+              إلغاء التفعيل
+            </button>
+          </td>
+          <td style="padding:10px; text-align:center; font-weight:700;">${details.totalDailyCollection.toLocaleString()}</td>
+          <td style="padding:10px; text-align:center; font-weight:800; color:#B20443;">${details.totalDailyCommission.toLocaleString()}</td>
+          <td style="padding:10px; text-align:center;">
+            <button type="button" class="btn-primary" style="padding:6px 12px; font-size:12px; border-radius:8px;" onclick="app.openAdvCustomerDetails('${uid}')">
+              <i class="fa-solid fa-eye"></i> اليومية والشهرية
+            </button>
+          </td>
+        </tr>
+      `);
+    }
+
+    const cEl = document.getElementById('advAgentsEnabledCount');
+    const colEl = document.getElementById('advAgentsTotalCol');
+    const comEl = document.getElementById('advAgentsTotalCom');
+    if (cEl) cEl.textContent = String(enabledCount);
+    if (colEl) colEl.textContent = `${Math.round(enabledColSum * 100) / 100} ر.ي`;
+    if (comEl) comEl.textContent = `${Math.round(enabledComSum * 100) / 100} ر.ي`;
+
+    tbody.innerHTML = rowsHtml.join('');
+  }
+
+  async toggleAgentPermission(uid, nextEnabled) {
+    try {
+      await this.firebase.setCustomerAgentEnabled(uid, nextEnabled);
+      window.showToast(nextEnabled ? 'تم تفعيل صلاحية الوكيل بنجاح' : 'تم إلغاء تفعيل صلاحية الوكيل', 'success');
+      const searchBox = document.getElementById('advAddAgentSearchBox');
+      if (searchBox && searchBox.style.display !== 'none') {
+        const q = document.getElementById('advAgentSearchInput')?.value || '';
+        this.filterAllCustomersForAgentActivation(q);
+      }
+      await this.loadAdvAgentsOverview();
+    } catch (e) {
+      window.showToast(e.message || 'تعذر تحديث الصلاحية', 'error');
+    }
+  }
+
+  openAdvCustomerDetails(uid) {
+    const entry = this._advAgentDetailsMap?.[uid];
+    const panel = document.getElementById('advCustomerDetailPanel');
+    if (!entry || !panel) return;
+    const { customer, details } = entry;
+    this._selectedAdvDetailUid = uid;
+    if (!this._selectedAdvDetailMode) this._selectedAdvDetailMode = 'daily';
+
+    const dailyRows = details.dailyGroups.map((g, idx) => `
+      <tr style="border-bottom:1px solid #e2e8f0;">
+        <td style="padding:9px; text-align:center; font-weight:700;">${g.dayKey}</td>
+        <td style="padding:9px; text-align:center;">${g.totalCollection.toLocaleString()}</td>
+        <td style="padding:9px; text-align:center; font-weight:800;">${g.totalCommission.toLocaleString()}</td>
+        <td style="padding:9px; text-align:center;">
+          <button type="button" onclick="app.toggleAdvSubRow('daySub_${idx}')" style="background:none; border:none; color:#0284c7; font-weight:800; cursor:pointer;">تفاصيل</button>
+        </td>
+      </tr>
+      <tr id="daySub_${idx}" style="display:none;">
+        <td colspan="4" style="padding:6px 10px; background:#f8fafc;">
+          <table style="width:100%; border:1.5px solid #0284c7; border-collapse:collapse;">
+            <thead>
+              <tr style="background:#fef9c3;">
+                <th style="padding:7px; text-align:center; font-size:12px;">الخدمة</th>
+                <th style="padding:7px; text-align:center; font-size:12px;">النسبة</th>
+                <th style="padding:7px; text-align:center; font-size:12px;">التحصيل</th>
+                <th style="padding:7px; text-align:center; font-size:12px;">العمولة</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${g.services.map(s => `
+                <tr style="background:#fff; border-top:1px solid #cbd5e1;">
+                  <td style="padding:7px; text-align:center;">${s.service}</td>
+                  <td style="padding:7px; text-align:center;">${s.rate}</td>
+                  <td style="padding:7px; text-align:center;">${s.collection}</td>
+                  <td style="padding:7px; text-align:center; font-weight:800;">${s.commission}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    `).join('');
+
+    const monthlyTotalCol = details.approvedMonthly.reduce((s, m) => s + Number(m.totalCollection || 0), 0);
+    const monthlyTotalCom = details.approvedMonthly.reduce((s, m) => s + Number(m.totalCommission || 0), 0);
+
+    const monthlyRows = details.approvedMonthly.map((m, idx) => `
+      <tr style="border-bottom:1px solid #e2e8f0;">
+        <td style="padding:9px; text-align:center; font-weight:700;">${m.month || ''}</td>
+        <td style="padding:9px; text-align:center;">${Number(m.totalCollection || 0).toLocaleString()}</td>
+        <td style="padding:9px; text-align:center; font-weight:800;">${Number(m.totalCommission || 0).toLocaleString()}</td>
+        <td style="padding:9px; text-align:center;">
+          <button type="button" onclick="app.toggleAdvSubRow('monthSub_${idx}')" style="background:none; border:none; color:#0284c7; font-weight:800; cursor:pointer;">تفاصيل</button>
+        </td>
+      </tr>
+      <tr id="monthSub_${idx}" style="display:none;">
+        <td colspan="4" style="padding:6px 10px; background:#f8fafc;">
+          <table style="width:100%; border:1.5px solid #0284c7; border-collapse:collapse;">
+            <thead>
+              <tr style="background:#fef9c3;">
+                <th style="padding:7px; text-align:center; font-size:12px;">الخدمة</th>
+                <th style="padding:7px; text-align:center; font-size:12px;">النسبة</th>
+                <th style="padding:7px; text-align:center; font-size:12px;">التحصيل</th>
+                <th style="padding:7px; text-align:center; font-size:12px;">العمولة</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${(m.services || []).map(s => `
+                <tr style="background:#fff; border-top:1px solid #cbd5e1;">
+                  <td style="padding:7px; text-align:center;">${s.service}</td>
+                  <td style="padding:7px; text-align:center;">${s.rate}</td>
+                  <td style="padding:7px; text-align:center;">${s.collection}</td>
+                  <td style="padding:7px; text-align:center; font-weight:800;">${s.commission}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    `).join('');
+
+    panel.style.display = 'block';
+    panel.innerHTML = `
+      <div class="finance-card" style="padding:20px; border-top:3px solid #B20443;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+          <h3 style="margin:0; font-size:16px; font-weight:900;">
+            <i class="fa-solid fa-user-check" style="color:#B20443;"></i> عمولات العميل: ${customer.name || customer.fullName || 'عميل'}
+          </h3>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="rates-tab-btn ${this._selectedAdvDetailMode === 'daily' ? 'active' : ''}" onclick="app._selectedAdvDetailMode='daily'; app.openAdvCustomerDetails('${uid}')">اليومية</button>
+            <button type="button" class="rates-tab-btn ${this._selectedAdvDetailMode === 'monthly' ? 'active' : ''}" onclick="app._selectedAdvDetailMode='monthly'; app.openAdvCustomerDetails('${uid}')">الشهرية</button>
+            <button type="button" onclick="document.getElementById('advCustomerDetailPanel').style.display='none'" style="background:#f1f5f9; border:none; border-radius:8px; padding:6px 12px; cursor:pointer; font-weight:700;">إغلاق</button>
+          </div>
+        </div>
+
+        ${this._selectedAdvDetailMode === 'daily' ? `
+          <table style="width:100%; border-collapse:collapse; border:1px solid #cbd5e1;">
+            <thead>
+              <tr style="background:#e8eef5;">
+                <th style="padding:10px; text-align:center;">اليوم</th>
+                <th style="padding:10px; text-align:center;">التحصيل</th>
+                <th style="padding:10px; text-align:center;">العمولة</th>
+                <th style="padding:10px; text-align:center;">تفاصيل</th>
+              </tr>
+            </thead>
+            <tbody>${dailyRows || '<tr><td colspan="4" style="text-align:center; padding:18px;">لا توجد عمولات يومية</td></tr>'}</tbody>
+          </table>
+          <div style="background:#fde047; border-radius:12px; padding:10px 16px; margin-top:10px; display:flex; justify-content:space-around; font-weight:900; color:#0f172a;">
+            <span>اجمالي التحصيل: ${details.totalDailyCollection.toLocaleString()}</span>
+            <span>اجمالي العمولة: ${details.totalDailyCommission.toLocaleString()}</span>
+          </div>
+        ` : `
+          <table style="width:100%; border-collapse:collapse; border:1px solid #cbd5e1;">
+            <thead>
+              <tr style="background:#e8eef5;">
+                <th style="padding:10px; text-align:center;">الشهر</th>
+                <th style="padding:10px; text-align:center;">التحصيل</th>
+                <th style="padding:10px; text-align:center;">العمولة</th>
+                <th style="padding:10px; text-align:center;">تفاصيل</th>
+              </tr>
+            </thead>
+            <tbody>${monthlyRows || '<tr><td colspan="4" style="text-align:center; padding:18px;">لا توجد عمولات شهرية معتمدة</td></tr>'}</tbody>
+          </table>
+          <div style="background:#fde047; border-radius:12px; padding:10px 16px; margin-top:10px; display:flex; justify-content:space-around; font-weight:900; color:#0f172a;">
+            <span>اجمالي التحصيل: ${monthlyTotalCol.toLocaleString()}</span>
+            <span>اجمالي العمولة: ${monthlyTotalCom.toLocaleString()}</span>
+          </div>
+        `}
+      </div>
+    `;
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  toggleAdvSubRow(rowId) {
+    const el = document.getElementById(rowId);
+    if (el) el.style.display = el.style.display === 'none' ? 'table-row' : 'none';
+  }
+
+  _renderAdvancedCommissionRows() {
+    const tbody = document.getElementById('advCommRatesBody');
+    if (!tbody) return;
+    const rates = this._advRatesCache || [];
+    if (rates.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; padding:20px; color:var(--text-muted);">لا توجد خدمات. اضغط "إضافة خدمة جديدة".</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rates.map((r, idx) => `
+      <tr style="border-bottom:1px solid #f1f5f9;">
+        <td style="padding:8px 10px;">
+          <input type="text" class="form-control adv-rate-name" data-idx="${idx}" value="${String(r.service || '').replace(/"/g, '&quot;')}" placeholder="اسم الخدمة" />
+        </td>
+        <td style="padding:8px 10px;">
+          <input type="number" step="0.001" min="0" class="form-control adv-rate-val" data-idx="${idx}" value="${Number(r.rate || 0)}" style="direction:ltr; text-align:center; font-weight:700;" />
+        </td>
+        <td style="padding:8px 10px; text-align:center;">
+          <button type="button" onclick="app.removeAdvancedCommissionRow(${idx})" style="background:#fee2e2; color:#dc2626; border:none; border-radius:8px; padding:8px 12px; cursor:pointer; font-weight:700;" title="حذف">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  _syncAdvancedCommissionInputs() {
+    const names = document.querySelectorAll('.adv-rate-name');
+    const vals = document.querySelectorAll('.adv-rate-val');
+    const updated = [];
+    for (let i = 0; i < names.length; i++) {
+      updated.push({
+        service: names[i].value.trim(),
+        rate: Number(vals[i]?.value || 0)
+      });
+    }
+    this._advRatesCache = updated;
+    return updated;
+  }
+
+  addAdvancedCommissionRow() {
+    this._syncAdvancedCommissionInputs();
+    this._advRatesCache = [...(this._advRatesCache || []), { service: '', rate: 0.02 }];
+    this._renderAdvancedCommissionRows();
+  }
+
+  removeAdvancedCommissionRow(idx) {
+    this._syncAdvancedCommissionInputs();
+    this._advRatesCache = (this._advRatesCache || []).filter((_, i) => i !== idx);
+    this._renderAdvancedCommissionRows();
+  }
+
+  async saveAdvancedCommissionRates() {
+    const btn = document.getElementById('saveAdvRatesBtn');
+    const rates = this._syncAdvancedCommissionInputs();
+    if (btn) btn.disabled = true;
+    try {
+      this._advRatesCache = await this.firebase.saveAdvancedCommissionsConfig(rates);
+      this._renderAdvancedCommissionRows();
+      window.showToast('تم حفظ نسب العمولات المتقدمة في قاعدة البيانات بنجاح!', 'success');
+    } catch (e) {
+      window.showToast(e.message || 'تعذر حفظ النسب', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async sendDailyCommissionPushFromPanel() {
+    const dateStr = document.getElementById('advDailyPushDate')?.value;
+    if (!dateStr) return window.showToast('يرجى تحديد التاريخ', 'warning');
+    const btn = document.getElementById('sendDailyComPushBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const rates = this._advRatesCache || await this.firebase.fetchAdvancedCommissionsConfig();
+      const count = await this.firebase.sendDailyCommissionNotificationsForDate(dateStr, rates);
+      window.showToast(`تم إرسال إشعارات العمولة اليومية لـ ${count} عميل بنجاح!`, 'success');
+    } catch (e) {
+      window.showToast(e.message || 'فشل إرسال الإشعارات', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async loadMonthlyCommissionsTable() {
+    const monthYm = document.getElementById('advMonthlyTargetInput')?.value;
+    const tbody = document.getElementById('advMonthlyCustomersBody');
+    if (!monthYm || !tbody) return;
+
+    const rates = this._advRatesCache || await this.firebase.fetchAdvancedCommissionsConfig();
+    const customers = (this.engine.getState().customers || []).filter(c => Boolean(c.agentEnabled || c.isAgent));
+    this._monthlyPreviewMap = {};
+
+    if (customers.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:22px; color:#64748b;">لا يوجد وكلاء مفعلين حالياً.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:18px;">جاري حساب عمولات الشهر...</td></tr>';
+
+    const results = await Promise.all(customers.map(async c => {
+      const uid = c.uid || c.id;
+      if (!uid) return null;
+      const [summary, details] = await Promise.all([
+        this.firebase.computeCustomerCommissionForFilter(uid, monthYm, rates),
+        this.firebase.fetchCustomerFullCommissionDetails(uid, rates)
+      ]);
+      const isApproved = (details.approvedMonthly || []).some(
+        m => String(m.month) === String(monthYm)
+      );
+      return { c, uid, summary, isApproved };
+    }));
+
+    const rowsHtml = [];
+    for (const item of results) {
+      if (!item) continue;
+      const { c, uid, summary, isApproved } = item;
+      if (summary.totalCollection <= 0 && summary.totalCommission <= 0 && !isApproved) continue;
+
+      this._monthlyPreviewMap[uid] = { customer: c, summary, monthYm };
+      rowsHtml.push(`
+        <tr id="advMonthRow_${uid}" style="border-bottom:1px solid #f1f5f9;">
+          <td style="padding:12px; text-align:center; vertical-align:middle;">
+            <strong>${c.name || c.fullName || 'عميل'}</strong>
+            <br/><small style="color:#64748b;">${c.phone || ''}</small>
+          </td>
+          <td style="padding:12px; text-align:center; vertical-align:middle; font-weight:700; color:#0f172a;">
+            ${summary.totalCollection.toLocaleString()} ر.ي
+          </td>
+          <td style="padding:12px; text-align:center; vertical-align:middle; font-weight:800; color:#10b981;">
+            ${summary.totalCommission.toLocaleString()} ر.ي
+          </td>
+          <td id="advMonthStatus_${uid}" style="padding:12px; text-align:center; vertical-align:middle;">
+            ${isApproved
+              ? '<span style="background:#dcfce7; color:#15803d; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:800;">تم الاعتماد والإضافة للرصيد</span>'
+              : '<span style="background:#fef3c7; color:#b45309; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:800;">بانتظار الموافقة</span>'}
+          </td>
+          <td id="advMonthAction_${uid}" style="padding:12px; text-align:center; vertical-align:middle;">
+            ${isApproved
+              ? '<span style="color:#15803d; font-weight:800; font-size:12px;"><i class="fa-solid fa-circle-check"></i> معتمد</span>'
+              : `<button type="button" class="btn-primary" style="padding:7px 14px; font-size:12px; border-radius:8px; font-weight:700;" onclick="app.approveMonthlyCommissionForCustomer('${uid}')"><i class="fa-solid fa-check"></i> موافقة وإضافة للرصيد</button>`}
+          </td>
+        </tr>
+      `);
+    }
+
+    tbody.innerHTML = rowsHtml.length > 0
+      ? rowsHtml.join('')
+      : '<tr><td colspan="5" style="text-align:center; padding:22px; color:#64748b;">لا توجد مبيعات خاضعة للعمولة للوكلاء المفعلين في هذا الشهر.</td></tr>';
+  }
+
+  async approveMonthlyCommissionForCustomer(uid) {
+    const item = this._monthlyPreviewMap?.[uid];
+    if (!item) return;
+    try {
+      await this.firebase.approveCustomerMonthlyCommission(
+        uid,
+        item.monthYm,
+        item.summary,
+        item.customer?.fcmToken || ''
+      );
+      const statusCell = document.getElementById(`advMonthStatus_${uid}`);
+      if (statusCell) {
+        statusCell.innerHTML = '<span style="background:#dcfce7; color:#15803d; padding:4px 10px; border-radius:20px; font-size:12px; font-weight:800;">تم الاعتماد والإضافة للرصيد</span>';
+      }
+      const actionCell = document.getElementById(`advMonthAction_${uid}`);
+      if (actionCell) {
+        actionCell.innerHTML = '<span style="color:#15803d; font-weight:800; font-size:12px;"><i class="fa-solid fa-circle-check"></i> معتمد</span>';
+      }
+      window.showToast(`تمت الموافقة وإضافة ${item.summary.totalCommission} ر.ي لرصيد ${item.customer?.name || 'العميل'}`, 'success');
+    } catch (e) {
+      window.showToast(e.message || 'تعذر اعتماد العمولة', 'error');
     }
   }
 }

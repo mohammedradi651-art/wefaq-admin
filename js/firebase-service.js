@@ -117,6 +117,7 @@ class FirebaseService {
         const fcmToken = (f.fcmToken?.stringValue || '').trim();
         const rawStatus = (f.status?.stringValue || 'active').trim().toLowerCase();
         const isSuspended = (f.isSuspended?.booleanValue === true) || rawStatus === 'suspended' || rawStatus === 'disabled';
+        const agentEnabled = (f.agentEnabled?.booleanValue === true) || (f.isAgent?.booleanValue === true);
 
         customers.push({
           id: uid,
@@ -126,6 +127,7 @@ class FirebaseService {
           phone: phone,
           accountNumber: accountNumber,
           fcmToken: fcmToken,
+          agentEnabled: agentEnabled,
           balance: balance,
           totalDeposits: 0.0,
           totalRecharge: 0.0,
@@ -2223,6 +2225,447 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       console.error('Error saving app_config to Firebase:', e);
       throw e;
     }
+  }
+
+  /**
+   * جلب نسب نظام العمولات المتقدم من مستند واحد: settings/advanced_commissions
+   */
+  async fetchAdvancedCommissionsConfig() {
+    const defaultRates = [
+      { service: 'تسديد رصيد يمن موبايل', rate: 0.02 },
+      { service: 'باقات يمن موبايل', rate: 0.02 },
+      { service: 'شحن فوري يمن موبايل', rate: 0.02 },
+      { service: 'شحن فوري يو', rate: 0.04 },
+      { service: 'شحن فوري سبأفون', rate: 0.03 },
+      { service: 'شحن فوري واي', rate: 0.05 },
+      { service: 'رصيد يو', rate: 0.04 },
+      { service: 'باقات يو', rate: 0.04 },
+      { service: 'باقات يو الموحدة جنوب', rate: 0.015 },
+      { service: 'رصيد سبأفون', rate: 0.03 },
+      { service: 'باقات سبأفون', rate: 0.03 },
+      { service: 'الإنترنت الأرضي', rate: 0.02 },
+      { service: 'الهاتف الثابت', rate: 0.02 },
+      { service: 'عدن نت', rate: 0.02 },
+      { service: 'يمن فورجي', rate: 0.02 },
+      { service: 'شدات ببجي موبايل', rate: 0.03 },
+      { service: 'جواهر فري فاير', rate: 0.03 }
+    ];
+    try {
+      const url = `${this.baseUrl}/settings/advanced_commissions?key=${this.apiKey}`;
+      const res = await fetch(url);
+      if (res.status === 404) {
+        await this.saveAdvancedCommissionsConfig(defaultRates).catch(() => {});
+        return defaultRates;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const raw = this._fromFirestoreValue(data.fields?.rates);
+      if (Array.isArray(raw) && raw.length > 0) {
+        return raw.map(r => ({
+          service: String(r.service || '').trim(),
+          rate: Number(r.rate || 0)
+        })).filter(r => r.service);
+      }
+      return defaultRates;
+    } catch (e) {
+      console.warn('Error fetching advanced_commissions:', e);
+      return defaultRates;
+    }
+  }
+
+  async saveAdvancedCommissionsConfig(rates) {
+    const cleanRates = (rates || [])
+      .map(r => ({ service: String(r.service || '').trim(), rate: Number(r.rate || 0) }))
+      .filter(r => r.service.length > 0 && !Number.isNaN(r.rate) && r.rate >= 0);
+
+    const url = `${this.baseUrl}/settings/advanced_commissions?key=${this.apiKey}`;
+    const fields = {
+      rates: this._toFirestoreValue(cleanRates),
+      updatedAt: this._toFirestoreValue(this._yemenIso())
+    };
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields })
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`فشل حفظ نسب العمولات (${res.status}): ${text}`);
+    }
+    return cleanRates;
+  }
+
+  _matchCommissionRate(tx, rates) {
+    const text = `${tx.t || ''} ${tx.transactionType || ''} ${tx.op || ''} ${tx.net || ''} ${tx.cat || ''} ${tx.note || ''}`.toLowerCase();
+    for (const item of rates) {
+      if (text.contains ? text.contains(item.service.toLowerCase()) : text.includes(item.service.toLowerCase())) {
+        return item;
+      }
+    }
+    let kw = null;
+    if (text.includes('فورجي') || text.includes('4g')) kw = 'فورجي';
+    else if (text.includes('موبايل') && text.includes('باقة')) kw = 'باقات يمن موبايل';
+    else if (text.includes('موبايل') || text.includes('yemen')) kw = 'يمن موبايل';
+    else if (text.includes('سبأ') || text.includes('سبا')) kw = 'سبأفون';
+    else if (text.includes('يو') || text.includes('you')) kw = 'يو';
+    else if (text.includes('واي') || text.includes('why')) kw = 'واي';
+    else if (text.includes('عدن') || text.includes('aden')) kw = 'عدن نت';
+    else if (text.includes('انترنت') || text.includes('adsl')) kw = 'الإنترنت';
+    else if (text.includes('ثابت') || text.includes('هاتف')) kw = 'الثابت';
+    else if (text.includes('ببجي') || text.includes('pubg')) kw = 'ببجي';
+    else if (text.includes('فري فاير') || text.includes('freefire')) kw = 'فري فاير';
+    if (kw) {
+      return rates.find(r => r.service.toLowerCase().includes(kw.toLowerCase())) || null;
+    }
+    return null;
+  }
+
+  _formatCleanNum(val) {
+    const rounded = Math.round(Number(val || 0) * 100) / 100;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
+  }
+
+  async _fetchUserHistoryList(uid) {
+    const url = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const list = this._fromFirestoreValue(data.fields?.list);
+    return Array.isArray(list) ? list : [];
+  }
+
+  async computeCustomerCommissionForFilter(uid, prefixYmdOrYm, rates) {
+    const list = await this._fetchUserHistoryList(uid);
+    const svcMap = {};
+    let totalCollection = 0;
+    let totalCommission = 0;
+
+    for (const tx of list) {
+      const status = String(tx.s || tx.status || '').toLowerCase();
+      if (status.includes('رفض') || status.includes('فشل') || status.includes('ملغ') || status.includes('failed')) continue;
+      const dir = String(tx.dir || tx.direction || '').toLowerCase();
+      const typeStr = String(tx.t || tx.transactionType || '');
+      if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('ايداع') || typeStr.includes('تغذية')) continue;
+
+      const rawDate = String(tx.d || tx.date || tx.createdAt || '');
+      if (!rawDate.startsWith(prefixYmdOrYm)) continue;
+
+      const matched = this._matchCommissionRate(tx, rates);
+      if (!matched || matched.rate <= 0) continue;
+
+      const amt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
+      if (!amt || Number.isNaN(amt)) continue;
+
+      if (!svcMap[matched.service]) {
+        svcMap[matched.service] = { service: matched.service, rate: matched.rate, collection: 0, commission: 0 };
+      }
+      const com = amt * matched.rate;
+      svcMap[matched.service].collection += amt;
+      svcMap[matched.service].commission += com;
+      totalCollection += amt;
+      totalCommission += com;
+    }
+
+    return {
+      totalCollection: Math.round(totalCollection * 100) / 100,
+      totalCommission: Math.round(totalCommission * 100) / 100,
+      services: Object.values(svcMap).map(s => ({
+        service: s.service,
+        rate: s.rate,
+        collection: Math.round(s.collection * 100) / 100,
+        commission: Math.round(s.commission * 100) / 100
+      }))
+    };
+  }
+
+  async approveCustomerMonthlyCommission(uid, monthYm, summary, fcmToken = '') {
+    const userUrl = `${this.baseUrl}/users/${uid}?key=${this.apiKey}`;
+    const userRes = await fetch(userUrl);
+    if (!userRes.ok) throw new Error('تعذر جلب بيانات العميل');
+    const userData = await userRes.json();
+    const f = userData.fields || {};
+    const curBal = Number(this._fromFirestoreValue(f.balance) ?? 0) || 0;
+
+    // 1. قراءة سجل الموافقات من users/{uid}/commissions/monthly
+    const commDocUrl = `${this.baseUrl}/users/${uid}/commissions/monthly?key=${this.apiKey}`;
+    let existing = [];
+    const commRes = await fetch(commDocUrl);
+    if (commRes.ok) {
+      const commData = await commRes.json();
+      const rawList = this._fromFirestoreValue(commData.fields?.list);
+      if (Array.isArray(rawList)) existing = rawList;
+    }
+
+    if (existing.some(m => String(m.month) === String(monthYm))) {
+      throw new Error(`تم اعتماد عمولة شهر ${monthYm} لهذا العميل مسبقاً.`);
+    }
+
+    const commissionAmt = Number(summary.totalCommission || 0);
+    if (commissionAmt <= 0) {
+      throw new Error('مبلغ العمولة يساوي صفر.');
+    }
+
+    const nowYemen = this._yemenIso();
+    const newEntry = {
+      month: monthYm,
+      totalCollection: summary.totalCollection,
+      totalCommission: commissionAmt,
+      services: summary.services || [],
+      approvedAt: nowYemen
+    };
+    const updatedList = [newEntry, ...existing];
+    const newBal = Math.round((curBal + commissionAmt) * 100) / 100;
+
+    // 2. حفظ في users/{uid}/commissions/monthly
+    const saveCommRes = await fetch(commDocUrl, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          list: this._toFirestoreValue(updatedList),
+          updatedAt: this._toFirestoreValue(nowYemen)
+        }
+      })
+    });
+    if (!saveCommRes.ok) {
+      const txt = await saveCommRes.text();
+      throw new Error(`فشل حفظ سجل العمولة (${saveCommRes.status}): ${txt}`);
+    }
+
+    // 3. تحديث الرصيد في users/{uid}
+    const patchUrl = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`;
+    const patchRes = await fetch(patchUrl, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          balance: this._toFirestoreValue(newBal)
+        }
+      })
+    });
+    if (!patchRes.ok) {
+      const txt = await patchRes.text();
+      throw new Error(`فشل تحديث الرصيد (${patchRes.status}): ${txt}`);
+    }
+
+    // 4. إضافة العملية إلى users/{uid}/transactions/history (لتظهر في كشف الحساب وفي التطبيق بـ 0 قراءات)
+    try {
+      const histUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
+      const existingHist = await this._fetchUserHistoryList(uid);
+      const txEntry = {
+        id: `com_${monthYm}_${Date.now()}`,
+        t: `عمولة شهر ${monthYm}`,
+        cat: 'عمولة شهرية',
+        dir: 'credit',
+        a: commissionAmt,
+        pb: curBal,
+        nb: newBal,
+        s: 'مكتملة',
+        d: nowYemen,
+        note: `اعتماد عمولة شهر ${monthYm} - إجمالي التحصيل: ${summary.totalCollection}`,
+        month: monthYm,
+        totalCollection: summary.totalCollection,
+        totalCommission: commissionAmt,
+        services: summary.services || []
+      };
+      await fetch(histUrl, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            list: this._toFirestoreValue([txEntry, ...existingHist])
+          }
+        })
+      });
+    } catch (_) {}
+
+    const st = this.engine?.getState?.();
+    const cust = (st?.customers || []).find(c => String(c.uid || c.id) === String(uid));
+    if (cust) {
+      cust.balance = newBal;
+      this.engine.saveState(st);
+    }
+    try {
+      const CACHE_KEY = 'alqahoum_cached_customers_v2';
+      const raw = localStorage.getItem(CACHE_KEY);
+      if (raw) {
+        const listCache = JSON.parse(raw);
+        if (Array.isArray(listCache)) {
+          const item = listCache.find(c => String(c.uid || c.id) === String(uid));
+          if (item) {
+            item.balance = newBal;
+            localStorage.setItem(CACHE_KEY, JSON.stringify(listCache));
+          }
+        }
+      }
+    } catch (_) {}
+
+    const comStr = this._formatCleanNum(commissionAmt);
+    const arabicMonths = [
+      'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
+      'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'
+    ];
+    const [yrStr, moStr] = String(monthYm || '').split('-');
+    const moIdx = parseInt(moStr, 10) - 1;
+    const monthName = (moIdx >= 0 && moIdx < 12) ? arabicMonths[moIdx] : monthYm;
+    const monthYearLabel = yrStr && monthName !== monthYm ? `${monthName} ${yrStr}` : monthYm;
+
+    await this.sendPersonalNotification(uid, {
+      title: `لكم عمولة شهر ${monthName}`,
+      body: `تم اضافة ${comStr} لشهر ${monthYearLabel}`,
+      type: 'monthly_commission_approved',
+      fcmToken: fcmToken || String(f.fcmToken?.stringValue || '')
+    });
+
+    return { newBalance: newBal, entry: newEntry };
+  }
+
+  async sendDailyCommissionNotificationsForDate(dateYmd, rates) {
+    const state = this.engine.getState();
+    const customers = state.customers || [];
+    let sentCount = 0;
+
+    for (const c of customers) {
+      const uid = c.uid || c.id;
+      if (!uid) continue;
+      const summary = await this.computeCustomerCommissionForFilter(uid, dateYmd, rates);
+      if (summary.totalCommission <= 0) continue;
+
+      const comStr = this._formatCleanNum(summary.totalCommission);
+      const colStr = this._formatCleanNum(summary.totalCollection);
+      const arabicDays = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+      const dObj = new Date(`${dateYmd}T12:00:00Z`);
+      const dayName = Number.isNaN(dObj.getTime()) ? '' : arabicDays[dObj.getUTCDay()];
+      const dayDateFull = dayName ? `${dayName} ${dateYmd}` : dateYmd;
+      await this.sendPersonalNotification(uid, {
+        title: 'تم اضافة مبلغ عمولة',
+        body: `تم اضافة ${comStr} ليوم ${dayDateFull} اجمالي تحصيلاتكم ${colStr} الى قسم العمولات اليومية ،للتفاصيل زور قسم العمولات المتقدم في التطبيق`,
+        type: 'daily_commission',
+        fcmToken: c.fcmToken || ''
+      });
+      sentCount++;
+    }
+    return sentCount;
+  }
+
+  async setCustomerAgentEnabled(uid, enabled) {
+    const url = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=agentEnabled&key=${this.apiKey}`;
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: { agentEnabled: this._toFirestoreValue(Boolean(enabled)) }
+      })
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`فشل تحديث صلاحية الوكيل (${res.status}): ${txt}`);
+    }
+    const st = this.engine?.getState?.();
+    const cust = (st?.customers || []).find(
+      c => String(c.uid || c.id) === String(uid)
+    );
+    if (cust) {
+      cust.agentEnabled = Boolean(enabled);
+      this.engine.saveState(st);
+    }
+    try {
+      const CACHE_KEY = 'alqahoum_cached_customers_v2';
+      const raw = localStorage.getItem(CACHE_KEY);
+      if (raw) {
+        const list = JSON.parse(raw);
+        if (Array.isArray(list)) {
+          const item = list.find(c => String(c.uid || c.id) === String(uid));
+          if (item) {
+            item.agentEnabled = Boolean(enabled);
+            localStorage.setItem(CACHE_KEY, JSON.stringify(list));
+          }
+        }
+      }
+    } catch (_) {}
+    return Boolean(enabled);
+  }
+
+  async fetchCustomerFullCommissionDetails(uid, rates) {
+    const [userRes, commRes] = await Promise.all([
+      fetch(`${this.baseUrl}/users/${uid}?key=${this.apiKey}`),
+      fetch(`${this.baseUrl}/users/${uid}/commissions/monthly?key=${this.apiKey}`)
+    ]);
+    let agentEnabled = false;
+    let approvedMonthly = [];
+    if (userRes.ok) {
+      const uJson = await userRes.json();
+      const f = uJson.fields || {};
+      agentEnabled = Boolean(this._fromFirestoreValue(f.agentEnabled) || this._fromFirestoreValue(f.isAgent));
+    }
+    if (commRes.ok) {
+      const cJson = await commRes.json();
+      const rawApp = this._fromFirestoreValue(cJson.fields?.list);
+      if (Array.isArray(rawApp)) approvedMonthly = rawApp;
+    }
+
+    const list = await this._fetchUserHistoryList(uid);
+    const dayMap = {};
+
+    for (const tx of list) {
+      const status = String(tx.s || tx.status || '').toLowerCase();
+      if (status.includes('رفض') || status.includes('فشل') || status.includes('ملغ') || status.includes('failed')) continue;
+      const dir = String(tx.dir || tx.direction || '').toLowerCase();
+      const typeStr = String(tx.t || tx.transactionType || '');
+      if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('ايداع') || typeStr.includes('تغذية')) continue;
+
+      const rawDate = String(tx.d || tx.date || tx.createdAt || '');
+      const dayKey = rawDate.slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) continue;
+
+      const matched = this._matchCommissionRate(tx, rates);
+      if (!matched || matched.rate <= 0) continue;
+
+      const amt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
+      if (!amt || Number.isNaN(amt)) continue;
+
+      if (!dayMap[dayKey]) {
+        dayMap[dayKey] = { dayKey, totalCollection: 0, totalCommission: 0, svcMap: {} };
+      }
+      if (!dayMap[dayKey].svcMap[matched.service]) {
+        dayMap[dayKey].svcMap[matched.service] = {
+          service: matched.service,
+          rate: matched.rate,
+          collection: 0,
+          commission: 0
+        };
+      }
+      const com = amt * matched.rate;
+      dayMap[dayKey].svcMap[matched.service].collection += amt;
+      dayMap[dayKey].svcMap[matched.service].commission += com;
+      dayMap[dayKey].totalCollection += amt;
+      dayMap[dayKey].totalCommission += com;
+    }
+
+    const dailyGroups = Object.values(dayMap)
+      .sort((a, b) => b.dayKey.localeCompare(a.dayKey))
+      .map(d => ({
+        dayKey: d.dayKey,
+        totalCollection: Math.round(d.totalCollection * 100) / 100,
+        totalCommission: Math.round(d.totalCommission * 100) / 100,
+        services: Object.values(d.svcMap).map(s => ({
+          service: s.service,
+          rate: s.rate,
+          collection: Math.round(s.collection * 100) / 100,
+          commission: Math.round(s.commission * 100) / 100
+        }))
+      }));
+
+    const totalDailyCol = dailyGroups.reduce((s, d) => s + d.totalCollection, 0);
+    const totalDailyCom = dailyGroups.reduce((s, d) => s + d.totalCommission, 0);
+
+    return {
+      agentEnabled,
+      dailyGroups,
+      totalDailyCollection: Math.round(totalDailyCol * 100) / 100,
+      totalDailyCommission: Math.round(totalDailyCom * 100) / 100,
+      approvedMonthly: approvedMonthly.sort((a, b) => String(b.month || '').localeCompare(String(a.month || '')))
+    };
   }
 
   /**
