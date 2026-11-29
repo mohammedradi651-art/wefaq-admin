@@ -156,6 +156,16 @@
       });
     })();
   </script>
+  <script>
+    // فرض الأرقام الإنجليزية في كل الموقع بدلاً من الأرقام العربية
+    (function () {
+      const origToLocale = Number.prototype.toLocaleString;
+      Number.prototype.toLocaleString = function (locales, options) {
+        const loc = (!locales || String(locales).startsWith('ar')) ? 'en-US' : locales;
+        return origToLocale.call(this, loc, options);
+      };
+    })();
+  </script>
 </head>
 
 <body>
