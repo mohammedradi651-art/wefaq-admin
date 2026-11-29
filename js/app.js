@@ -2527,7 +2527,7 @@ class AppController {
                     <div class="rate-input-group">
                       <label class="rate-input-label">النسبة العامة</label>
                       <div class="rate-input-wrapper">
-                        <input type="number" step="any" min="0" class="rate-input-field rate-field-general" id="rate_${svc.key}" value="${generalVal}" data-key="${svc.key}" />
+                        <input type="text" inputmode="decimal" lang="en" dir="ltr" class="rate-input-field rate-field-general" id="rate_${svc.key}" value="${generalVal}" data-key="${svc.key}" />
                         <span class="rate-unit-suffix">${svc.unit}</span>
                       </div>
                     </div>
@@ -2535,7 +2535,7 @@ class AppController {
                     <div class="rate-input-group">
                       <label class="rate-input-label">العمولة المباشرة</label>
                       <div class="rate-input-wrapper">
-                        <input type="number" step="any" min="0" class="rate-input-field rate-field-vip" id="vip_${svc.key}" value="${vipVal}" data-key="${svc.key}" style="border-color:#a7f3d0; background:rgba(209,250,229,0.22);" />
+                        <input type="text" inputmode="decimal" lang="en" dir="ltr" class="rate-input-field rate-field-vip" id="vip_${svc.key}" value="${vipVal}" data-key="${svc.key}" style="border-color:#a7f3d0; background:rgba(209,250,229,0.22);" />
                         <span class="rate-unit-suffix" style="color:#059669;">${svc.unit}</span>
                       </div>
                     </div>
@@ -3416,7 +3416,7 @@ class AppController {
           <input type="text" class="form-control adv-rate-name" data-idx="${idx}" value="${String(r.service || '').replace(/"/g, '&quot;')}" placeholder="اسم الخدمة" />
         </td>
         <td style="padding:8px 10px;">
-          <input type="number" step="0.001" min="0" class="form-control adv-rate-val" data-idx="${idx}" value="${Number(r.rate || 0)}" style="direction:ltr; text-align:center; font-weight:700;" />
+          <input type="text" inputmode="decimal" lang="en" dir="ltr" class="form-control adv-rate-val" data-idx="${idx}" value="${Number(r.rate || 0)}" style="direction:ltr; text-align:center; font-weight:700;" />
         </td>
         <td style="padding:8px 10px; text-align:center;">
           <button type="button" onclick="app.removeAdvancedCommissionRow(${idx})" style="background:#fee2e2; color:#dc2626; border:none; border-radius:8px; padding:8px 12px; cursor:pointer; font-weight:700;" title="حذف">
