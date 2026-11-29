@@ -2334,6 +2334,16 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     return Array.isArray(list) ? list : [];
   }
 
+  _isTxCompletedStrict(tx) {
+    const s = String(tx.s || tx.status || '').toLowerCase().trim();
+    return s === 'completed' || s === 'success' || s === 'ناجحة' || s === 'مكتملة' || s === 'جاهز' || s === 'جاهزة';
+  }
+
+  _isNorthGatewayTx(tx) {
+    const text = `${tx.t || ''} ${tx.transactionType || ''} ${tx.op || ''} ${tx.net || ''} ${tx.cat || ''} ${tx.note || ''} ${tx.service || ''}`.toLowerCase();
+    return text.includes('بوابة الشمال') || text.includes('الشمال') || text.includes('yemen_north') || text.includes('yemen_mobile_north');
+  }
+
   async computeCustomerCommissionForFilter(uid, prefixYmdOrYm, rates) {
     const list = await this._fetchUserHistoryList(uid);
     const svcMap = {};
@@ -2341,8 +2351,8 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     let totalCommission = 0;
 
     for (const tx of list) {
-      const status = String(tx.s || tx.status || '').toLowerCase();
-      if (status.includes('رفض') || status.includes('فشل') || status.includes('ملغ') || status.includes('failed')) continue;
+      if (!this._isTxCompletedStrict(tx)) continue;
+      if (this._isNorthGatewayTx(tx)) continue;
       const dir = String(tx.dir || tx.direction || '').toLowerCase();
       const typeStr = String(tx.t || tx.transactionType || '');
       if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('ايداع') || typeStr.includes('تغذية')) continue;
@@ -2447,37 +2457,6 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       const txt = await patchRes.text();
       throw new Error(`فشل تحديث الرصيد (${patchRes.status}): ${txt}`);
     }
-
-    // 4. إضافة العملية إلى users/{uid}/transactions/history (لتظهر في كشف الحساب وفي التطبيق بـ 0 قراءات)
-    try {
-      const histUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
-      const existingHist = await this._fetchUserHistoryList(uid);
-      const txEntry = {
-        id: `com_${monthYm}_${Date.now()}`,
-        t: `عمولة شهر ${monthYm}`,
-        cat: 'عمولة شهرية',
-        dir: 'credit',
-        a: commissionAmt,
-        pb: curBal,
-        nb: newBal,
-        s: 'مكتملة',
-        d: nowYemen,
-        note: `اعتماد عمولة شهر ${monthYm} - إجمالي التحصيل: ${summary.totalCollection}`,
-        month: monthYm,
-        totalCollection: summary.totalCollection,
-        totalCommission: commissionAmt,
-        services: summary.services || []
-      };
-      await fetch(histUrl, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fields: {
-            list: this._toFirestoreValue([txEntry, ...existingHist])
-          }
-        })
-      });
-    } catch (_) {}
 
     const st = this.engine?.getState?.();
     const cust = (st?.customers || []).find(c => String(c.uid || c.id) === String(uid));
@@ -2608,8 +2587,8 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     const dayMap = {};
 
     for (const tx of list) {
-      const status = String(tx.s || tx.status || '').toLowerCase();
-      if (status.includes('رفض') || status.includes('فشل') || status.includes('ملغ') || status.includes('failed')) continue;
+      if (!this._isTxCompletedStrict(tx)) continue;
+      if (this._isNorthGatewayTx(tx)) continue;
       const dir = String(tx.dir || tx.direction || '').toLowerCase();
       const typeStr = String(tx.t || tx.transactionType || '');
       if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('ايداع') || typeStr.includes('تغذية')) continue;
