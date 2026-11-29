@@ -2230,6 +2230,57 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
   }
 
   /**
+   * إرسال إشعارات سحابية وحفظها في الإشعارات الشخصية عند تعديل النسب
+   * - النسبة العامة: للمستخدمين العاديين وأصحاب العمولات المتقدمة (بدون أصحاب العمولة المباشرة)
+   * - العمولة المباشرة: لأصحاب العمولة المباشرة فقط
+   */
+  async sendRatesChangeNotifications({ generalChanges = [], directChanges = [], vipPhones = [] }) {
+    if (generalChanges.length === 0 && directChanges.length === 0) return 0;
+
+    const vipSet = new Set(
+      (vipPhones || []).map(p => String(p || '').replace(/[^0-9]/g, '')).filter(Boolean)
+    );
+    let customers = this.engine?.getState?.()?.customers || [];
+    if (customers.length === 0) {
+      customers = await this.fetchCustomers().catch(() => []);
+    }
+
+    const tasks = [];
+    for (const c of customers) {
+      const uid = c.uid || c.id;
+      if (!uid) continue;
+      const cleanPhone = String(c.phone || '').replace(/[^0-9]/g, '');
+      const isDirectComm = cleanPhone && vipSet.has(cleanPhone);
+
+      if (isDirectComm && directChanges.length > 0) {
+        const body = `يوجد تعديلات جديدة في مجموعة التسعيرات الخاصة بك :\n${directChanges.join('\n')}`;
+        tasks.push(
+          this.sendPersonalNotification(uid, {
+            title: 'تحديث التسعيرات',
+            body,
+            type: 'rates_update',
+            fcmToken: c.fcmToken || ''
+          })
+        );
+      } else if (!isDirectComm && generalChanges.length > 0) {
+        const body = `يوجد تعديلات جديدة في مجموعة التسعيرات الخاصة بك :\n${generalChanges.join('\n')}`;
+        tasks.push(
+          this.sendPersonalNotification(uid, {
+            title: 'تحديث التسعيرات',
+            body,
+            type: 'rates_update',
+            fcmToken: c.fcmToken || ''
+          })
+        );
+      }
+    }
+
+    if (tasks.length === 0) return 0;
+    const results = await Promise.allSettled(tasks);
+    return results.filter(r => r.status === 'fulfilled').length;
+  }
+
+  /**
    * جلب نسب نظام العمولات المتقدم من مستند واحد: settings/advanced_commissions
    */
   async fetchAdvancedCommissionsConfig() {

@@ -2858,7 +2858,10 @@ class AppController {
   async saveAppConfigToFirebase(btn) {
     if (!this.appConfigData) this.appConfigData = {};
 
-    // 1. جمع نسب الخدمات العامة و VIP
+    const oldRates = { ...(this.appConfigData.rates || {}) };
+    const oldVipRates = { ...(this.appConfigData.vip_rates || {}) };
+
+    // 1. جمع نسب الخدمات العامة والعمولة المباشرة
     const rates = {};
     const vipRates = {};
 
@@ -2873,6 +2876,29 @@ class AppController {
       const num = parseFloat(inp.value);
       vipRates[key] = isNaN(num) ? 0 : num;
     });
+
+    const catalogMap = {};
+    for (const svc of this.getServicesCatalog()) {
+      catalogMap[svc.key] = svc.label;
+    }
+    const generalChanges = [];
+    const directChanges = [];
+    for (const key of Object.keys(rates)) {
+      const prev = Number(oldRates[key] ?? 0);
+      const next = Number(rates[key] ?? 0);
+      if (prev !== next) {
+        const label = catalogMap[key] || key;
+        generalChanges.push(`${label} : من ${prev} الى ${next}`);
+      }
+    }
+    for (const key of Object.keys(vipRates)) {
+      const prev = Number(oldVipRates[key] ?? 0);
+      const next = Number(vipRates[key] ?? 0);
+      if (prev !== next) {
+        const label = catalogMap[key] || key;
+        directChanges.push(`${label} : من ${prev} الى ${next}`);
+      }
+    }
 
     this.appConfigData.rates = rates;
     this.appConfigData.vip_rates = vipRates;
@@ -2911,6 +2937,17 @@ class AppController {
 
     try {
       await this.firebase.saveAppConfig(this.appConfigData);
+      if (generalChanges.length > 0 || directChanges.length > 0) {
+        this.firebase.sendRatesChangeNotifications({
+          generalChanges,
+          directChanges,
+          vipPhones: this.appConfigData.vip_numbers || []
+        }).then(sentCount => {
+          if (sentCount > 0) {
+            window.showToast(`تم إرسال إشعار تعديل التسعيرات لـ ${sentCount} عميل`, 'info');
+          }
+        }).catch(() => {});
+      }
       window.showToast('تم حفظ وتطبيق جميع النسب وإعدادات التحديث بنجاح في Firebase Lineage!', 'success');
       if (btn) {
         btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> تم الحفظ بنجاح!';
