@@ -118,6 +118,7 @@ class FirebaseService {
         const rawStatus = (f.status?.stringValue || 'active').trim().toLowerCase();
         const isSuspended = (f.isSuspended?.booleanValue === true) || rawStatus === 'suspended' || rawStatus === 'disabled';
         const agentEnabled = (f.agentEnabled?.booleanValue === true) || (f.isAgent?.booleanValue === true);
+        const agentActivatedAt = String(f.agentActivatedAt?.stringValue || '').trim();
 
         customers.push({
           id: uid,
@@ -128,6 +129,7 @@ class FirebaseService {
           accountNumber: accountNumber,
           fcmToken: fcmToken,
           agentEnabled: agentEnabled,
+          agentActivatedAt: agentActivatedAt,
           balance: balance,
           totalDeposits: 0.0,
           totalRecharge: 0.0,
@@ -2361,7 +2363,15 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     return text.includes('بوابة الشمال') || text.includes('الشمال') || text.includes('yemen_north') || text.includes('yemen_mobile_north');
   }
 
-  async computeCustomerCommissionForFilter(uid, prefixYmdOrYm, rates) {
+  _isTxAfterActivation(rawDate, agentActivatedAt) {
+    if (!agentActivatedAt) return true;
+    const txMs = Date.parse(String(rawDate || '').trim());
+    const actMs = Date.parse(String(agentActivatedAt || '').trim());
+    if (Number.isNaN(txMs) || Number.isNaN(actMs)) return true;
+    return txMs >= actMs;
+  }
+
+  async computeCustomerCommissionForFilter(uid, prefixYmdOrYm, rates, agentActivatedAt = '') {
     const list = await this._fetchUserHistoryList(uid);
     const svcMap = {};
     let totalCollection = 0;
@@ -2376,6 +2386,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
 
       const rawDate = String(tx.d || tx.date || tx.createdAt || '');
       if (!rawDate.startsWith(prefixYmdOrYm)) continue;
+      if (!this._isTxAfterActivation(rawDate, agentActivatedAt)) continue;
 
       const matched = this._matchCommissionRate(tx, rates);
       if (!matched || matched.rate <= 0) continue;
@@ -2545,12 +2556,16 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
   }
 
   async setCustomerAgentEnabled(uid, enabled) {
-    const url = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=agentEnabled&key=${this.apiKey}`;
+    const activatedAt = enabled ? this._yemenIso() : '';
+    const url = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=agentEnabled&updateMask.fieldPaths=agentActivatedAt&key=${this.apiKey}`;
     const res = await fetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        fields: { agentEnabled: this._toFirestoreValue(Boolean(enabled)) }
+        fields: {
+          agentEnabled: this._toFirestoreValue(Boolean(enabled)),
+          agentActivatedAt: this._toFirestoreValue(activatedAt)
+        }
       })
     });
     if (!res.ok) {
@@ -2563,6 +2578,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     );
     if (cust) {
       cust.agentEnabled = Boolean(enabled);
+      cust.agentActivatedAt = activatedAt;
       this.engine.saveState(st);
     }
     try {
@@ -2574,6 +2590,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
           const item = list.find(c => String(c.uid || c.id) === String(uid));
           if (item) {
             item.agentEnabled = Boolean(enabled);
+            item.agentActivatedAt = activatedAt;
             localStorage.setItem(CACHE_KEY, JSON.stringify(list));
           }
         }
@@ -2600,11 +2617,13 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       fetch(`${this.baseUrl}/users/${uid}/commissions/monthly?key=${this.apiKey}`)
     ]);
     let agentEnabled = false;
+    let agentActivatedAt = '';
     let approvedMonthly = [];
     if (userRes.ok) {
       const uJson = await userRes.json();
       const f = uJson.fields || {};
       agentEnabled = Boolean(this._fromFirestoreValue(f.agentEnabled) || this._fromFirestoreValue(f.isAgent));
+      agentActivatedAt = String(this._fromFirestoreValue(f.agentActivatedAt) || '').trim();
     }
     if (commRes.ok) {
       const cJson = await commRes.json();
@@ -2623,6 +2642,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('ايداع') || typeStr.includes('تغذية')) continue;
 
       const rawDate = String(tx.d || tx.date || tx.createdAt || '');
+      if (!this._isTxAfterActivation(rawDate, agentActivatedAt)) continue;
       const dayKey = rawDate.slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) continue;
 

@@ -3429,7 +3429,7 @@ class AppController {
       const uid = c.uid || c.id;
       if (!uid) return null;
       const [summary, details] = await Promise.all([
-        this.firebase.computeCustomerCommissionForFilter(uid, monthYm, rates),
+        this.firebase.computeCustomerCommissionForFilter(uid, monthYm, rates, c.agentActivatedAt || ''),
         this.firebase.fetchCustomerFullCommissionDetails(uid, rates)
       ]);
       const isApproved = (details.approvedMonthly || []).some(
