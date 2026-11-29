@@ -3680,14 +3680,19 @@ class AppController {
       const d = res.data;
       const history = Array.isArray(d.monthlyHistory) ? d.monthlyHistory : [];
       const historyMatch = history.find(h => String(h.month) === String(defaultMonth));
-      const activeBreakdown =
-        (String(d.month) === String(defaultMonth) && (Number(d.totalCommission || 0) > 0 || !historyMatch))
-          ? (d.breakdown || {})
-          : (historyMatch?.breakdown || d.breakdown || {});
-      const activeTotalCommission =
-        (String(d.month) === String(defaultMonth) && (Number(d.totalCommission || 0) > 0 || !historyMatch))
-          ? Number(d.totalCommission || 0)
-          : Number(historyMatch?.totalCommission ?? d.totalCommission ?? 0);
+      let activeBreakdown = {};
+      let activeTotalCommission = 0;
+      if (String(d.month) === String(defaultMonth)) {
+        activeBreakdown = (Number(d.totalCommission || 0) === 0 && historyMatch)
+          ? (historyMatch.breakdown || {})
+          : (d.breakdown || {});
+        activeTotalCommission = (Number(d.totalCommission || 0) === 0 && historyMatch)
+          ? Number(historyMatch.totalCommission || 0)
+          : Number(d.totalCommission || 0);
+      } else if (historyMatch) {
+        activeBreakdown = historyMatch.breakdown || {};
+        activeTotalCommission = Number(historyMatch.totalCommission || 0);
+      }
 
       const b = activeBreakdown;
       const fmt = (v) => Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 4 });
