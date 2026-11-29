@@ -37,6 +37,19 @@ class ProviderService {
   /**
    * استخراج الرابط الأساسي لواجهة البرمجة بدقة
    */
+  /**
+   * جلب عمولات صاحب التطبيق من المزود الخارجي
+   * GET /api/external/v1/commission?month=YYYY-MM&months=all
+   */
+  async fetchProviderCommissions(month = '', includeAll = true) {
+    const params = new URLSearchParams();
+    if (month) params.set('month', month);
+    if (includeAll) params.set('months', 'all');
+    const qs = params.toString();
+    const endpoint = qs ? `/commission?${qs}` : '/commission';
+    return await this.request(endpoint, { method: 'GET' });
+  }
+
   getBaseApiUrl() {
     const config = this.getConfig();
     let url = (config.apiUrl || this.defaultBaseUrl).trim().replace(/\/+$/, '');
