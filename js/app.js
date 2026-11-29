@@ -3623,7 +3623,7 @@ class AppController {
     const ym = `${yr}-${String(mo).padStart(2, '0')}`;
     const hidden = document.getElementById(inputId);
     if (hidden) hidden.value = ym;
-    if (typeof cb === 'function') cb(ym);
+    if (typeof cb === 'function') cb.call(this, ym);
   }
 
   _stepCustomMonth(inputId, delta, cb) {
@@ -3639,7 +3639,7 @@ class AppController {
     const yrEl = document.getElementById(`${inputId}_yr`);
     if (moEl) moEl.value = String(mo);
     if (yrEl) yrEl.value = String(yr);
-    if (typeof cb === 'function') cb(ym);
+    if (typeof cb === 'function') cb.call(this, ym);
   }
 
   async renderProviderCommissionView(selectedMonth = '') {
