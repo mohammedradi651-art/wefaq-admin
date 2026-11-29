@@ -3168,8 +3168,8 @@ class AppController {
     const colEl = document.getElementById('advAgentsTotalCol');
     const comEl = document.getElementById('advAgentsTotalCom');
     if (cEl) cEl.textContent = String(enabledCount);
-    if (colEl) colEl.textContent = `${Math.round(enabledColSum * 100) / 100} ر.ي`;
-    if (comEl) comEl.textContent = `${Math.round(enabledComSum * 100) / 100} ر.ي`;
+    if (colEl) colEl.textContent = `${Math.round(enabledColSum * 10000) / 10000} ر.ي`;
+    if (comEl) comEl.textContent = `${Math.round(enabledComSum * 10000) / 10000} ر.ي`;
 
     tbody.innerHTML = rowsHtml.join('');
   }

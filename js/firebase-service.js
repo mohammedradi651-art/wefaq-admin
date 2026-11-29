@@ -2330,8 +2330,8 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
   }
 
   _formatCleanNum(val) {
-    const rounded = Math.round(Number(val || 0) * 100) / 100;
-    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
+    const rounded = Math.round(Number(val || 0) * 10000) / 10000;
+    return Number.isInteger(rounded) ? String(rounded) : String(rounded);
   }
 
   async _fetchUserHistoryList(uid) {
@@ -2386,13 +2386,13 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     }
 
     return {
-      totalCollection: Math.round(totalCollection * 100) / 100,
-      totalCommission: Math.round(totalCommission * 100) / 100,
+      totalCollection: Math.round(totalCollection * 10000) / 10000,
+      totalCommission: Math.round(totalCommission * 10000) / 10000,
       services: Object.values(svcMap).map(s => ({
         service: s.service,
         rate: s.rate,
-        collection: Math.round(s.collection * 100) / 100,
-        commission: Math.round(s.commission * 100) / 100
+        collection: Math.round(s.collection * 10000) / 10000,
+        commission: Math.round(s.commission * 10000) / 10000
       }))
     };
   }
@@ -2433,7 +2433,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       approvedAt: nowYemen
     };
     const updatedList = [newEntry, ...existing];
-    const newBal = Math.round((curBal + commissionAmt) * 100) / 100;
+    const newBal = Math.round((curBal + commissionAmt) * 10000) / 10000;
 
     // 2. حفظ في users/{uid}/commissions/monthly
     const saveCommRes = await fetch(commDocUrl, {
@@ -2634,13 +2634,13 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       .sort((a, b) => b.dayKey.localeCompare(a.dayKey))
       .map(d => ({
         dayKey: d.dayKey,
-        totalCollection: Math.round(d.totalCollection * 100) / 100,
-        totalCommission: Math.round(d.totalCommission * 100) / 100,
+        totalCollection: Math.round(d.totalCollection * 10000) / 10000,
+        totalCommission: Math.round(d.totalCommission * 10000) / 10000,
         services: Object.values(d.svcMap).map(s => ({
           service: s.service,
           rate: s.rate,
-          collection: Math.round(s.collection * 100) / 100,
-          commission: Math.round(s.commission * 100) / 100
+          collection: Math.round(s.collection * 10000) / 10000,
+          commission: Math.round(s.commission * 10000) / 10000
         }))
       }));
 
@@ -2650,8 +2650,8 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     return {
       agentEnabled,
       dailyGroups,
-      totalDailyCollection: Math.round(totalDailyCol * 100) / 100,
-      totalDailyCommission: Math.round(totalDailyCom * 100) / 100,
+      totalDailyCollection: Math.round(totalDailyCol * 10000) / 10000,
+      totalDailyCommission: Math.round(totalDailyCom * 10000) / 10000,
       approvedMonthly: approvedMonthly.sort((a, b) => String(b.month || '').localeCompare(String(a.month || '')))
     };
   }
