@@ -1511,13 +1511,20 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     // 5. تحديث المستند الموحد للملخص المالي في فايربيس
     this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after deposit:', e));
 
-    // 5. إرسال إشعار قبول الإيداع لحساب العميل في التطبيق حصرياً
+    // 5. إرسال إشعار قبول الإيداع لحساب العميل في التطبيق حصرياً + رسالة SMS
+    const adminCreditBody = `القحوم موبايل | تم إيداع مبلغ ${numAmount.toLocaleString()} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: ${newBalance.toLocaleString()} ريال.`;
     this.sendPersonalNotification(uid, {
-      title: 'قبول طلب الإيداع',
-      body: `تمت الموافقة على طلب الإيداع بمبلغ ${numAmount.toLocaleString()} ريال وإضافته بنجاح إلى رصيدك. رصيدك الجديد: ${newBalance.toLocaleString()} ريال.`,
+      title: 'إيداع رصيد بواسطة الإدارة',
+      body: adminCreditBody,
       type: 'deposit_approved',
       data: { amount: numAmount, newBalance: newBalance, trxId: trxId }
     }).catch(e => console.warn('Could not dispatch deposit notification to client:', e));
+
+    this.sendSmsGateway({
+      templateKey: 'admin_credit',
+      phone: customer?.phone || customer?.phoneNumber || '',
+      vars: { amount: numAmount, balance: newBalance }
+    }).catch(() => {});
 
     return {
       success: true,
@@ -2670,6 +2677,11 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
         type: enabled ? 'agent_enabled' : 'agent_disabled',
         fcmToken: cust?.fcmToken || ''
       });
+      this.sendSmsGateway({
+        templateKey: enabled ? 'agent_enabled' : 'agent_disabled',
+        phone: cust?.phone || cust?.phoneNumber || '',
+        vars: {}
+      }).catch(() => {});
     } catch (_) {}
 
     return Boolean(enabled);
@@ -3095,6 +3107,16 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       fcmToken: (uf.fcmToken?.stringValue || '').trim()
     });
 
+    this.sendSmsGateway({
+      templateKey: 'deposit_approved',
+      phone: (uf.phoneNumber?.stringValue || uf.phone?.stringValue || '').trim(),
+      vars: {
+        amount,
+        bank: matchedBank ? matchedBank.bankName : 'البنك',
+        balance: newBalance
+      }
+    }).catch(() => {});
+
     return {
       success: true,
       amount,
@@ -3153,6 +3175,58 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     await this.rejectCustomerDeposit(uid, { amount, reason });
 
     return { success: true, amount };
+  }
+
+  async fetchSmsTemplates() {
+    const url = `${this.baseUrl}/app_config/sms_templates?key=${this.apiKey}`;
+    try {
+      const res = await fetch(url);
+      if (res.ok) {
+        const doc = await res.json();
+        const parsed = this._fromFirestoreValue(doc.fields?.templates);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async saveSmsTemplates(templates) {
+    const url = `${this.baseUrl}/app_config/sms_templates?key=${this.apiKey}`;
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          templates: this._toFirestoreValue(templates),
+          updatedAt: { timestampValue: new Date().toISOString() }
+        }
+      })
+    });
+    if (!res.ok) {
+      throw new Error(`فشل حفظ قوالب الرسائل (${res.status})`);
+    }
+    try {
+      await fetch('https://alqahoum2.vercel.app/api/sms-gateway', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'refresh_cache' })
+      });
+    } catch (_) {}
+    return true;
+  }
+
+  async sendSmsGateway({ templateKey, phone, vars = {}, customMessage = '' }) {
+    if (!phone || String(phone).trim().length < 8) return false;
+    try {
+      const res = await fetch('https://alqahoum2.vercel.app/api/sms-gateway', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ templateKey, phone, vars, customMessage })
+      });
+      return res.ok;
+    } catch (_) {
+      return false;
+    }
   }
 }
 

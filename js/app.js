@@ -338,6 +338,9 @@ class AppController {
       case 'provider-commission':
         this.renderProviderCommissionView();
         break;
+      case 'sms-templates':
+        this.renderSmsTemplatesView();
+        break;
       default:
         pageContent.innerHTML = this.renderDashboardView();
         this.initDashboardCharts();
@@ -3883,6 +3886,140 @@ class AppController {
           </button>
         </div>
       `;
+    }
+  }
+
+  getDefaultSmsTemplates() {
+    return {
+      signup_otp: {
+        enabled: true,
+        label: 'رمز التحقق — إنشاء حساب جديد',
+        varsHint: '{code}',
+        text: 'رمز التحقق الخاص بك هو: {code}\nيرجى عدم مشاركة الرمز مع أي شخص'
+      },
+      forgot_otp: {
+        enabled: true,
+        label: 'رمز التحقق — نسيت كلمة السر',
+        varsHint: '{code}',
+        text: 'رمز التحقق الخاص بك هو: {code}\nيرجى عدم مشاركة الرمز مع أي شخص'
+      },
+      agent_enabled: {
+        enabled: true,
+        label: 'تفعيل خدمة الوكيل',
+        varsHint: 'بدون متغيرات',
+        text: 'تم تفعيل صلاحية الوكيل ونظام العمولات المتقدم لحسابك، يمكنك الآن متابعة النسب وعمولاتك اليومية والشهرية من التطبيق'
+      },
+      agent_disabled: {
+        enabled: true,
+        label: 'إلغاء خدمة الوكيل',
+        varsHint: 'بدون متغيرات',
+        text: 'تم إلغاء تفعيل صلاحية الوكيل ونظام العمولات المتقدم من حسابك، للمزيد من التفاصيل يرجى التواصل مع الإدارة'
+      },
+      telecom_payment: {
+        enabled: true,
+        label: 'تسديدات الاتصالات (عند التفعيل عبر الرسائل)',
+        varsHint: '{amount} , {phone} , {balance}',
+        text: 'القحوم موبايل | تم تسديد مبلغ {amount} ريال بنجاح\nتـ : {phone} رصيدك الحالي: {balance} ريال.'
+      },
+      transfer_sender: {
+        enabled: true,
+        label: 'تحويل لمشترك — رسالة المُحوِّل',
+        varsHint: '{amount} , {name} , {balance}',
+        text: 'تم تحويل مبلغ {amount} ريال بنجاح إلى المشترك {name}\nرصيدك الحالي: {balance} ريال'
+      },
+      transfer_receiver: {
+        enabled: true,
+        label: 'تحويل لمشترك — رسالة المستلِم',
+        varsHint: '{amount} , {name} , {balance}',
+        text: 'تم إيداع مبلغ {amount} ريال في حسابكم من {name} بنجاح.\nرصيدكم الحالي: {balance} ريال.'
+      },
+      network_card: {
+        enabled: true,
+        label: 'شراء كرت شبكة (عند إدخال رقم هاتف)',
+        varsHint: '{network} , {card} , {amount} , {balance}',
+        text: 'تم شراء كرت {network} بنجاح، رقم الكرت: {card}، قيمة الكرت: {amount} ريال، رصيدكم الحالي: {balance} ريال'
+      },
+      admin_credit: {
+        enabled: true,
+        label: 'إضافة رصيد من لوحة التحكم',
+        varsHint: '{amount} , {balance}',
+        text: 'القحوم موبايل | تم إيداع مبلغ {amount} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: {balance} ريال.'
+      },
+      deposit_approved: {
+        enabled: true,
+        label: 'تغذية الحساب (إيداع مباشر أو موافقة الإدارة)',
+        varsHint: '{amount} , {bank} , {balance}',
+        text: 'تم إيداع مبلغ {amount} ريال يمني إلى حسابكم عبر {bank} بنجاح، رصيدكم الحالي: {balance} ريال.'
+      }
+    };
+  }
+
+  async renderSmsTemplatesView() {
+    const pageContent = document.getElementById('pageContentContainer');
+    if (!pageContent) return;
+    pageContent.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h2 class="page-title"><i class="fa-solid fa-comment-sms" style="color:#0ea5e9;"></i> قوالب رسائل SMS</h2>
+          <p class="page-subtitle">تحكم كامل بأشكال رسائل التطبيق المرسلة عبر جوال الإدارة (محفوظة في مستند واحد: app_config/sms_templates)</p>
+        </div>
+        <button class="btn-primary" onclick="app.saveSmsTemplatesFromUI()" style="padding:10px 20px; border-radius:10px; font-weight:800;">
+          <i class="fa-solid fa-floppy-disk"></i> حفظ جميع القوالب
+        </button>
+      </div>
+      <div id="smsTemplatesContainer" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:16px; margin-top:16px;">
+        <div class="finance-card" style="padding:30px; text-align:center;">جاري تحميل القوالب...</div>
+      </div>
+    `;
+
+    const defaults = this.getDefaultSmsTemplates();
+    const remote = await this.firebase.fetchSmsTemplates().catch(() => null);
+    const merged = {};
+    for (const [k, def] of Object.entries(defaults)) {
+      const r = remote && remote[k] ? remote[k] : {};
+      merged[k] = {
+        ...def,
+        enabled: r.enabled !== undefined ? r.enabled : def.enabled,
+        text: r.text ? String(r.text) : def.text
+      };
+    }
+    this._currentSmsTemplates = merged;
+
+    const container = document.getElementById('smsTemplatesContainer');
+    if (!container) return;
+    container.innerHTML = Object.entries(merged).map(([key, item]) => `
+      <div class="finance-card" style="padding:18px; border-radius:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
+          <strong style="font-size:14.5px; color:var(--text-main);">${item.label}</strong>
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:12.5px; font-weight:700;">
+            <input type="checkbox" id="sms_en_${key}" ${item.enabled ? 'checked' : ''} style="width:16px; height:16px;" />
+            مفعلة
+          </label>
+        </div>
+        <div style="font-size:11.5px; color:var(--text-muted); margin-bottom:8px;">
+          المتغيرات المتاحة: <code style="background:#f1f5f9; padding:2px 6px; border-radius:6px; color:#0284c7;">${item.varsHint}</code>
+        </div>
+        <textarea id="sms_txt_${key}" rows="3" style="width:100%; padding:10px; border:1px solid var(--border-color); border-radius:10px; font-family:inherit; font-size:13px; line-height:1.6; resize:vertical;">${item.text}</textarea>
+      </div>
+    `).join('');
+  }
+
+  async saveSmsTemplatesFromUI() {
+    const defaults = this.getDefaultSmsTemplates();
+    const payload = {};
+    for (const [key, def] of Object.entries(defaults)) {
+      const enEl = document.getElementById(`sms_en_${key}`);
+      const txtEl = document.getElementById(`sms_txt_${key}`);
+      payload[key] = {
+        enabled: enEl ? enEl.checked : true,
+        text: txtEl ? txtEl.value.trim() : def.text
+      };
+    }
+    try {
+      await this.firebase.saveSmsTemplates(payload);
+      window.showToast('تم حفظ قوالب رسائل SMS وتحديث الكاش بنجاح', 'success');
+    } catch (err) {
+      window.showToast(err.message || 'تعذر حفظ القوالب', 'error');
     }
   }
 }
