@@ -2363,11 +2363,22 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     return text.includes('بوابة الشمال') || text.includes('الشمال') || text.includes('yemen_north') || text.includes('yemen_mobile_north');
   }
 
+  _parseIsoTimestampMs(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return NaN;
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})/);
+    if (m) {
+      return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+    }
+    return Date.parse(s);
+  }
+
   _isTxAfterActivation(rawDate, agentActivatedAt) {
     if (!agentActivatedAt) return true;
-    const txMs = Date.parse(String(rawDate || '').trim());
-    const actMs = Date.parse(String(agentActivatedAt || '').trim());
-    if (Number.isNaN(txMs) || Number.isNaN(actMs)) return true;
+    const txMs = this._parseIsoTimestampMs(rawDate);
+    const actMs = this._parseIsoTimestampMs(agentActivatedAt);
+    if (Number.isNaN(actMs)) return true;
+    if (Number.isNaN(txMs)) return false;
     return txMs >= actMs;
   }
 
@@ -2556,7 +2567,9 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
   }
 
   async setCustomerAgentEnabled(uid, enabled) {
-    const activatedAt = enabled ? this._yemenIso() : '';
+    const activatedAt = enabled
+      ? new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 23)
+      : '';
     const url = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=agentEnabled&updateMask.fieldPaths=agentActivatedAt&key=${this.apiKey}`;
     const res = await fetch(url, {
       method: 'PATCH',

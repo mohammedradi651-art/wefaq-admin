@@ -3121,7 +3121,14 @@ class AppController {
       return;
     }
 
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:18px;">جاري تحميل بيانات الوكلاء المفعلين...</td></tr>';
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="5" style="text-align:center; padding:36px 20px;">
+          <i class="fa-solid fa-spinner fa-spin" style="font-size:32px; color:var(--primary);"></i>
+          <p style="margin-top:12px; color:var(--text-muted); font-size:13.5px; font-weight:700;">جاري تحميل بيانات الوكلاء المفعلين...</p>
+        </td>
+      </tr>
+    `;
 
     const results = await Promise.all(customers.map(async c => {
       const uid = c.uid || c.id;
@@ -3423,7 +3430,14 @@ class AppController {
       return;
     }
 
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:18px;">جاري حساب عمولات الشهر...</td></tr>';
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="5" style="text-align:center; padding:36px 20px;">
+          <i class="fa-solid fa-spinner fa-spin" style="font-size:32px; color:var(--primary);"></i>
+          <p style="margin-top:12px; color:var(--text-muted); font-size:13.5px; font-weight:700;">جاري حساب عمولات الشهر...</p>
+        </td>
+      </tr>
+    `;
 
     const results = await Promise.all(customers.map(async c => {
       const uid = c.uid || c.id;
