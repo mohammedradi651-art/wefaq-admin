@@ -3066,7 +3066,7 @@ class AppController {
               <p style="margin:4px 0 0; color:var(--text-muted); font-size:12.5px;">تظهر مباشرة عمولات الشهر الحالي للوكلاء المفعلين للموافقة وإضافتها للرصيد</p>
             </div>
             <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-              <input type="month" id="advMonthlyTargetInput" class="form-control" style="max-width:180px;" onchange="app.loadMonthlyCommissionsTable()" />
+              ${this.renderCustomMonthSelector('advMonthlyTargetInput', new Date().toISOString().slice(0, 7), 'app.loadMonthlyCommissionsTable')}
               <button class="btn-primary" onclick="app.loadMonthlyCommissionsTable()" style="padding:10px 18px; border-radius:8px; font-weight:700;">
                 <i class="fa-solid fa-rotate" style="margin-left:6px;"></i> تحديث الشهر
               </button>
@@ -3585,6 +3585,63 @@ class AppController {
     }
   }
 
+  renderCustomMonthSelector(inputId, selectedYm, onChangeCallbackName) {
+    const [yrStr, moStr] = String(selectedYm || '').split('-');
+    const yr = parseInt(yrStr, 10) || new Date().getFullYear();
+    const mo = parseInt(moStr, 10) || (new Date().getMonth() + 1);
+    const months = [
+      'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
+      'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'
+    ];
+    const years = [2024, 2025, 2026, 2027, 2028, 2029, 2030];
+
+    return `
+      <div class="custom-month-picker" style="display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #cbd5e1; border-radius:12px; padding:4px 8px; box-shadow:0 2px 6px rgba(0,0,0,0.04);">
+        <input type="hidden" id="${inputId}" value="${yr}-${String(mo).padStart(2, '0')}" />
+        <button type="button" onclick="app._stepCustomMonth('${inputId}', -1, ${onChangeCallbackName})" title="الشهر السابق" style="width:30px; height:30px; border:none; background:#f1f5f9; color:#334155; border-radius:8px; cursor:pointer; display:flex; align-items:center; justify-content:center;">
+          <i class="fa-solid fa-chevron-right" style="font-size:11px;"></i>
+        </button>
+        <select id="${inputId}_mo" onchange="app._onCustomMonthSelect('${inputId}', ${onChangeCallbackName})" style="border:none; background:transparent; font-weight:800; font-size:13px; color:#0f172a; padding:4px 6px; cursor:pointer; outline:none;">
+          ${months.map((mName, idx) => {
+            const val = idx + 1;
+            return `<option value="${val}" ${val === mo ? 'selected' : ''}>${mName} (${String(val).padStart(2, '0')})</option>`;
+          }).join('')}
+        </select>
+        <select id="${inputId}_yr" onchange="app._onCustomMonthSelect('${inputId}', ${onChangeCallbackName})" style="border:none; background:transparent; font-weight:800; font-size:13px; color:#B20443; padding:4px 6px; cursor:pointer; outline:none; direction:ltr;">
+          ${years.map(y => `<option value="${y}" ${y === yr ? 'selected' : ''}>${y}</option>`).join('')}
+        </select>
+        <button type="button" onclick="app._stepCustomMonth('${inputId}', 1, ${onChangeCallbackName})" title="الشهر التالي" style="width:30px; height:30px; border:none; background:#f1f5f9; color:#334155; border-radius:8px; cursor:pointer; display:flex; align-items:center; justify-content:center;">
+          <i class="fa-solid fa-chevron-left" style="font-size:11px;"></i>
+        </button>
+      </div>
+    `;
+  }
+
+  _onCustomMonthSelect(inputId, cb) {
+    const mo = parseInt(document.getElementById(`${inputId}_mo`)?.value || '1', 10);
+    const yr = parseInt(document.getElementById(`${inputId}_yr`)?.value || '2026', 10);
+    const ym = `${yr}-${String(mo).padStart(2, '0')}`;
+    const hidden = document.getElementById(inputId);
+    if (hidden) hidden.value = ym;
+    if (typeof cb === 'function') cb(ym);
+  }
+
+  _stepCustomMonth(inputId, delta, cb) {
+    const hidden = document.getElementById(inputId);
+    const [yrStr, moStr] = String(hidden?.value || '').split('-');
+    let yr = parseInt(yrStr, 10) || new Date().getFullYear();
+    let mo = (parseInt(moStr, 10) || 1) + delta;
+    if (mo < 1) { mo = 12; yr -= 1; }
+    if (mo > 12) { mo = 1; yr += 1; }
+    const ym = `${yr}-${String(mo).padStart(2, '0')}`;
+    if (hidden) hidden.value = ym;
+    const moEl = document.getElementById(`${inputId}_mo`);
+    const yrEl = document.getElementById(`${inputId}_yr`);
+    if (moEl) moEl.value = String(mo);
+    if (yrEl) yrEl.value = String(yr);
+    if (typeof cb === 'function') cb(ym);
+  }
+
   async renderProviderCommissionView(selectedMonth = '') {
     const pageContent = document.getElementById('pageContentContainer');
     if (!pageContent) return;
@@ -3601,10 +3658,7 @@ class AppController {
           <span style="font-size:12px; color:var(--text-muted);">متابعة فورية ومفصلة لعمولاتك وأرباحك من المزود لجميع الفئات والأشهر.</span>
         </div>
         <div class="page-actions-group" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-          <input type="month" id="providerCommMonthInput" class="form-control" value="${defaultMonth}" style="max-width:175px;" onchange="app.renderProviderCommissionView(this.value)" />
-          <button class="btn-primary" onclick="app.renderProviderCommissionView(document.getElementById('providerCommMonthInput')?.value || '')" style="padding:10px 18px; border-radius:8px; font-weight:700;">
-            <i class="fa-solid fa-rotate" style="margin-left:6px;"></i> تحديث
-          </button>
+          ${this.renderCustomMonthSelector('providerCommMonthInput', defaultMonth, 'app.renderProviderCommissionView')}
         </div>
       </div>
 
@@ -3624,8 +3678,20 @@ class AppController {
       }
 
       const d = res.data;
-      const b = d.breakdown || {};
+      const history = Array.isArray(d.monthlyHistory) ? d.monthlyHistory : [];
+      const historyMatch = history.find(h => String(h.month) === String(defaultMonth));
+      const activeBreakdown =
+        (String(d.month) === String(defaultMonth) && (Number(d.totalCommission || 0) > 0 || !historyMatch))
+          ? (d.breakdown || {})
+          : (historyMatch?.breakdown || d.breakdown || {});
+      const activeTotalCommission =
+        (String(d.month) === String(defaultMonth) && (Number(d.totalCommission || 0) > 0 || !historyMatch))
+          ? Number(d.totalCommission || 0)
+          : Number(historyMatch?.totalCommission ?? d.totalCommission ?? 0);
+
+      const b = activeBreakdown;
       const fmt = (v) => Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 4 });
+      const fmtRiyal = (v) => `<span dir="ltr" style="display:inline-block;">${fmt(v)}</span> ر.ي`;
 
       const categories = [
         {
@@ -3660,7 +3726,6 @@ class AppController {
 
       const totalSales = categories.reduce((s, c) => s + Number(c.info.salesTotal || 0), 0);
       const totalOps = categories.reduce((s, c) => s + Number(c.info.operationsCount || 0), 0);
-      const history = Array.isArray(d.monthlyHistory) ? d.monthlyHistory : [];
       const allMonthsCommissionSum = history.reduce((s, h) => s + Number(h.totalCommission || 0), 0);
 
       bodyEl.innerHTML = `
@@ -3669,10 +3734,10 @@ class AppController {
           <div>
             <div style="font-size:13px; opacity:0.85; font-weight:700; margin-bottom:6px;">
               <i class="fa-solid fa-crown" style="color:#fde047; margin-left:6px;"></i>
-              إجمالي العمولة المكتسبة (${d.month || defaultMonth})
+              إجمالي العمولة المكتسبة (<span dir="ltr">${defaultMonth}</span>)
             </div>
-            <div style="font-size:34px; font-weight:900; letter-spacing:0.5px; direction:ltr; display:inline-block;">
-              ${fmt(d.totalCommission)} <span style="font-size:16px; font-weight:700;">ر.ي</span>
+            <div style="font-size:34px; font-weight:900; letter-spacing:0.5px;">
+              ${fmt(activeTotalCommission)} <span style="font-size:16px; font-weight:700;">ر.ي</span>
             </div>
             <div style="margin-top:8px; font-size:12.5px; opacity:0.9;">
               <i class="fa-solid fa-user-tie" style="margin-left:5px;"></i> ${d.clientName || 'حساب المزود'}
@@ -3683,7 +3748,7 @@ class AppController {
           <div style="display:flex; gap:14px; flex-wrap:wrap;">
             <div style="background:rgba(255,255,255,0.12); border:1px solid rgba(255,255,255,0.18); border-radius:14px; padding:12px 18px; min-width:140px; text-align:center;">
               <div style="font-size:11.5px; opacity:0.85;">إجمالي المبيعات</div>
-              <div style="font-size:18px; font-weight:900; margin-top:4px;">${fmt(totalSales)} ر.ي</div>
+              <div style="font-size:18px; font-weight:900; margin-top:4px;">${fmtRiyal(totalSales)}</div>
             </div>
             <div style="background:rgba(255,255,255,0.12); border:1px solid rgba(255,255,255,0.18); border-radius:14px; padding:12px 18px; min-width:120px; text-align:center;">
               <div style="font-size:11.5px; opacity:0.85;">عدد العمليات</div>
@@ -3692,7 +3757,7 @@ class AppController {
             ${history.length > 0 ? `
             <div style="background:rgba(253,224,71,0.18); border:1px solid rgba(253,224,71,0.4); border-radius:14px; padding:12px 18px; min-width:150px; text-align:center;">
               <div style="font-size:11.5px; color:#fef08a;">إجمالي كل الأشهر</div>
-              <div style="font-size:18px; font-weight:900; color:#fde047; margin-top:4px;">${fmt(allMonthsCommissionSum)} ر.ي</div>
+              <div style="font-size:18px; font-weight:900; color:#fde047; margin-top:4px;">${fmtRiyal(allMonthsCommissionSum)}</div>
             </div>` : ''}
           </div>
         </div>
@@ -3700,7 +3765,7 @@ class AppController {
         <!-- بطاقات الفئات الأربع -->
         <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap:18px; margin-bottom:24px;">
           ${categories.map(c => `
-            <div class="finance-card" style="padding:20px; border-top:4px solid ${c.color}; border-radius:18px; transition:transform 0.2s;">
+            <div class="finance-card" style="padding:20px; border-top:4px solid ${c.color}; border-radius:18px;">
               <div style="display:flex; align-items:center; gap:14px; margin-bottom:16px;">
                 <div style="width:56px; height:56px; border-radius:14px; background:${c.bg}; border:1px solid #e2e8f0; padding:6px; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
                   <img src="${c.img}" alt="${c.info.name}" style="width:100%; height:100%; object-fit:contain; border-radius:10px;" onerror="this.src='assets/images/logo.jpg'" />
@@ -3713,12 +3778,12 @@ class AppController {
 
               <div style="background:${c.bg}; border-radius:12px; padding:12px 14px; display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
                 <span style="font-size:12.5px; font-weight:700; color:#334155;">العمولة</span>
-                <span style="font-size:19px; font-weight:900; color:${c.color};">${fmt(c.info.commission)} ر.ي</span>
+                <span style="font-size:19px; font-weight:900; color:${c.color};">${fmtRiyal(c.info.commission)}</span>
               </div>
 
               <div style="display:flex; justify-content:space-between; align-items:center; padding:4px 4px 0; font-size:12.5px; color:#475569;">
                 <span>إجمالي المبيعات</span>
-                <strong style="color:#0f172a;">${fmt(c.info.salesTotal)} ر.ي</strong>
+                <strong style="color:#0f172a;">${fmtRiyal(c.info.salesTotal)}</strong>
               </div>
             </div>
           `).join('')}
@@ -3751,12 +3816,12 @@ class AppController {
                   const hb = h.breakdown || {};
                   return `
                     <tr onclick="app.renderProviderCommissionView('${h.month}')" style="border-bottom:1px solid #f1f5f9; cursor:pointer;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background=''">
-                      <td style="padding:11px; text-align:center; font-weight:800; color:#0284c7;">${h.month}</td>
+                      <td style="padding:11px; text-align:center; font-weight:800; color:#0284c7;" dir="ltr">${h.month}</td>
                       <td style="padding:11px; text-align:center; font-weight:700;">${fmt(hb.yemenMobile?.commission)}</td>
                       <td style="padding:11px; text-align:center; font-weight:700;">${fmt(hb.you?.commission)}</td>
                       <td style="padding:11px; text-align:center; font-weight:700;">${fmt(hb.networks?.commission)}</td>
                       <td style="padding:11px; text-align:center; font-weight:700;">${fmt(hb.alwadi?.commission)}</td>
-                      <td style="padding:11px; text-align:center; font-weight:900; color:#B20443;">${fmt(h.totalCommission)} ر.ي</td>
+                      <td style="padding:11px; text-align:center; font-weight:900; color:#B20443;">${fmtRiyal(h.totalCommission)}</td>
                     </tr>
                   `;
                 }).join('')}
