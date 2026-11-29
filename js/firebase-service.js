@@ -2579,6 +2579,18 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
         }
       }
     } catch (_) {}
+
+    try {
+      await this.sendPersonalNotification(uid, {
+        title: enabled ? 'تم تفعيل صلاحية الوكيل' : 'تم إيقاف صلاحية الوكيل',
+        body: enabled
+          ? 'تم تفعيل صلاحية الوكيل ونظام العمولات المتقدم لحسابك، يمكنك الآن متابعة النسب وعمولاتك اليومية والشهرية من التطبيق'
+          : 'تم إلغاء تفعيل صلاحية الوكيل ونظام العمولات المتقدم من حسابك، للمزيد من التفاصيل يرجى التواصل مع الإدارة',
+        type: enabled ? 'agent_enabled' : 'agent_disabled',
+        fcmToken: cust?.fcmToken || ''
+      });
+    } catch (_) {}
+
     return Boolean(enabled);
   }
 
