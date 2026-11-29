@@ -2474,7 +2474,7 @@ class AppController {
           <h1 style="display:flex; align-items:center; gap:10px;">
             <i class="fa-solid fa-sliders" style="color:var(--primary);"></i> تعديل النسب وتحديث التطبيق
           </h1>
-          <span style="font-size:12px; color:var(--text-muted);">تحكم فوري ومباشر في نسب جميع الخدمات، أرقام كبار العملاء VIP، وشاشة التحديث الإلزامي بالتطبيق .</span>
+          <span style="font-size:12px; color:var(--text-muted);">تحكم فوري ومباشر في نسب جميع الخدمات، عملاء العمولة المباشرة، وشاشة التحديث الإلزامي بالتطبيق .</span>
         </div>
 
         <div class="page-actions-group" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
@@ -2490,7 +2490,7 @@ class AppController {
           <i class="fa-solid fa-percent"></i> نسب الخدمات (${services.length} خدمة)
         </button>
         <button class="rates-tab-btn ${activeTab === 'vip' ? 'active' : ''}" onclick="app.switchRatesTab('vip')">
-          <i class="fa-solid fa-crown" style="color:#f59e0b;"></i> أرقام كبار العملاء VIP (${vipNumbers.length})
+          <i class="fa-solid fa-hand-holding-dollar" style="color:#10b981;"></i> العمولة المباشرة (${vipNumbers.length})
         </button>
         <button class="rates-tab-btn ${activeTab === 'update' ? 'active' : ''}" onclick="app.switchRatesTab('update')">
           <i class="fa-solid fa-mobile-screen-button"></i> إعدادات وتحديث التطبيق
@@ -2533,12 +2533,10 @@ class AppController {
                     </div>
 
                     <div class="rate-input-group">
-                      <label class="rate-input-label">
-                        <span class="vip-badge-tag"><i class="fa-solid fa-crown" style="font-size:8px;"></i> VIP</span>
-                      </label>
+                      <label class="rate-input-label">العمولة المباشرة</label>
                       <div class="rate-input-wrapper">
-                        <input type="number" step="any" min="0" class="rate-input-field rate-field-vip" id="vip_${svc.key}" value="${vipVal}" data-key="${svc.key}" style="border-color:#fde68a; background:rgba(254,243,199,0.25);" />
-                        <span class="rate-unit-suffix" style="color:#d97706;">${svc.unit}</span>
+                        <input type="number" step="any" min="0" class="rate-input-field rate-field-vip" id="vip_${svc.key}" value="${vipVal}" data-key="${svc.key}" style="border-color:#a7f3d0; background:rgba(209,250,229,0.22);" />
+                        <span class="rate-unit-suffix" style="color:#059669;">${svc.unit}</span>
                       </div>
                     </div>
                   </div>
@@ -2549,46 +2547,55 @@ class AppController {
         </div>
       </div>
 
-      <!-- محتوى التبويب 2: أرقام VIP -->
+      <!-- محتوى التبويب 2: عملاء العمولة المباشرة -->
       <div id="ratesTabContent_vip" style="display: ${activeTab === 'vip' ? 'block' : 'none'};">
         <div style="display:grid; grid-template-columns: 1fr; gap:20px;">
-          <!-- بطاقة أرقام VIP -->
-          <div class="finance-card" style="border-top-color:#f59e0b; padding:24px;">
+          <div class="finance-card" style="border-top-color:#10b981; padding:24px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
               <div>
                 <h3 style="margin:0 0 4px 0; font-size:16px; font-weight:700; display:flex; align-items:center; gap:8px;">
-                  <i class="fa-solid fa-crown" style="color:#f59e0b;"></i> أرقام كبار العملاء المعتمدة (VIP)
+                  <i class="fa-solid fa-users-check" style="color:#10b981;"></i> عملاء العمولة المباشرة المعتمدين
                 </h3>
                 <span style="font-size:12px; color:var(--text-muted);">
-                  أي عميل مسجل بهاتف من هذه القائمة سيتم تطبيق نسب الـ VIP عليه تلقائياً في تطبيقه لحظة بلحظة.
+                  أي عميل مضاف في هذه القائمة سيتم تطبيق نسب العمولة المباشرة عليه تلقائياً في تطبيقه لحظة بلحظة.
                 </span>
               </div>
-              <span class="badge" style="background:#fef3c7; color:#b45309; font-weight:800; padding:6px 12px; border-radius:20px;">
-                ${vipNumbers.length} أرقام مسجلة
-              </span>
+              <div style="display:flex; gap:10px; align-items:center;">
+                <span class="badge" style="background:#dcfce7; color:#15803d; font-weight:800; padding:6px 12px; border-radius:20px;">
+                  ${vipNumbers.length} عملاء مضافين
+                </span>
+                <button class="btn-secondary" onclick="app.toggleDirectCommCustomerSearch()" style="padding:8px 14px; border-radius:8px; font-weight:700;">
+                  <i class="fa-solid fa-user-plus" style="margin-left:5px; color:#10b981;"></i> إضافة عميل
+                </button>
+              </div>
             </div>
 
-            <!-- إضافة رقم جديد -->
-            <div style="display:flex; gap:10px; margin-bottom:20px; max-width:500px;">
-              <input type="text" id="newVipNumberInput" class="form-control" placeholder="أدخل رقم هاتف العميل (مثلاً: 770000000)" style="direction:ltr; text-align:left;" onkeypress="if(event.key==='Enter') app.addVipNumber()" />
-              <button class="btn-primary" onclick="app.addVipNumber()" style="background:#f59e0b; border-color:#f59e0b; font-weight:700; white-space:nowrap; padding:9px 18px;">
-                <i class="fa-solid fa-plus"></i> إضافة رقم VIP
-              </button>
+            <!-- لوحة البحث لإضافة عميل للعمولة المباشرة (نفس طريقة نظام العمولات المتقدم) -->
+            <div id="directCommSearchBox" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; border-radius:12px; padding:14px; margin-bottom:16px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
+                <input type="text" id="directCommSearchInput" class="form-control" placeholder="ابحث باسم العميل أو رقم الجوال لإضافته..." oninput="app.filterDirectCommCustomers(this.value)" style="max-width:380px;" />
+                <button type="button" onclick="document.getElementById('directCommSearchBox').style.display='none'" style="background:#e2e8f0; border:none; border-radius:8px; padding:7px 14px; font-weight:700; cursor:pointer;">إغلاق</button>
+              </div>
+              <div id="directCommSearchResults" style="max-height:240px; overflow-y:auto;"></div>
             </div>
 
-            <!-- عرض الأرقام المسجلة -->
+            <!-- عرض العملاء المضافين -->
             <div class="vip-numbers-container" id="vipNumbersContainer">
               ${vipNumbers.length === 0 ? `
-                <div style="padding:20px; color:var(--text-muted); font-size:13px;">لا توجد أرقام VIP مضافة حالياً. يمكنك إضافة أول رقم من الحقل أعلاه.</div>
-              ` : vipNumbers.map((phone) => `
-                <div class="vip-number-pill">
-                  <i class="fa-solid fa-crown" style="color:#f59e0b; font-size:12px;"></i>
-                  <span style="direction:ltr; font-family:monospace; font-size:14px;">${phone}</span>
-                  <button class="vip-number-remove-btn" onclick="app.removeVipNumber('${phone}')" title="حذف الرقم">
+                <div style="padding:20px; color:var(--text-muted); font-size:13px;">لا يوجد عملاء مضافين للعمولة المباشرة حالياً. اضغط على "إضافة عميل" للبحث وإضافة عميل.</div>
+              ` : vipNumbers.map((phone) => {
+                const matchedCust = (this.engine.getState().customers || []).find(c => String(c.phone || '').replace(/[^0-9]/g, '') === String(phone).replace(/[^0-9]/g, ''));
+                const custLabel = matchedCust ? `${matchedCust.name || matchedCust.fullName || ''} (${phone})` : phone;
+                return `
+                <div class="vip-number-pill" style="background:#ecfdf5; border-color:#a7f3d0;">
+                  <i class="fa-solid fa-user-check" style="color:#10b981; font-size:12px;"></i>
+                  <span style="font-size:13px; font-weight:700; color:#0f172a;">${custLabel}</span>
+                  <button class="vip-number-remove-btn" onclick="app.removeVipNumber('${phone}')" title="إزالة العميل">
                     <i class="fa-solid fa-xmark"></i>
                   </button>
                 </div>
-              `).join('')}
+              `;
+              }).join('')}
             </div>
           </div>
         </div>
@@ -2726,6 +2733,67 @@ class AppController {
     window.showToast(`تم ضبط جميع النسب ${targetType === 'rates' ? 'العامة' : 'VIP'} على ${value}% - اضغط حفظ لتطبيقها في فايربيس`, 'info');
   }
 
+  toggleDirectCommCustomerSearch() {
+    const box = document.getElementById('directCommSearchBox');
+    if (!box) return;
+    const next = box.style.display === 'none';
+    box.style.display = next ? 'block' : 'none';
+    if (next) {
+      const inp = document.getElementById('directCommSearchInput');
+      if (inp) inp.value = '';
+      this.filterDirectCommCustomers('');
+    }
+  }
+
+  filterDirectCommCustomers(query) {
+    const container = document.getElementById('directCommSearchResults');
+    if (!container) return;
+    const q = String(query || '').trim().toLowerCase();
+    const customers = this.engine.getState().customers || [];
+    const addedList = (this.appConfigData?.vip_numbers || []).map(p => String(p).replace(/[^0-9]/g, ''));
+
+    const matches = customers.filter(c => {
+      const name = String(c.name || c.fullName || '').toLowerCase();
+      const phone = String(c.phone || '').toLowerCase();
+      return (!q || name.includes(q) || phone.includes(q)) && String(c.phone || '').replace(/[^0-9]/g, '').length >= 8;
+    }).slice(0, 25);
+
+    if (matches.length === 0) {
+      container.innerHTML = '<div style="text-align:center; padding:12px; color:#64748b;">لا توجد نتائج مطابقة</div>';
+      return;
+    }
+
+    container.innerHTML = matches.map(c => {
+      const cleanPhone = String(c.phone || '').replace(/[^0-9]/g, '');
+      const isAdded = addedList.includes(cleanPhone);
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:#fff; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:6px;">
+          <div>
+            <strong>${c.name || c.fullName || 'عميل'}</strong>
+            <span style="color:#64748b; font-size:12px; margin-right:8px;">${c.phone || ''}</span>
+          </div>
+          <button type="button" onclick="app.toggleDirectCommCustomerPhone('${cleanPhone}')" style="background:${isAdded ? '#fef2f2' : '#10b981'}; color:${isAdded ? '#dc2626' : '#fff'}; border:none; border-radius:8px; padding:6px 12px; font-size:12px; font-weight:700; cursor:pointer;">
+            ${isAdded ? 'إزالة' : 'إضافة للعمولة المباشرة'}
+          </button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  toggleDirectCommCustomerPhone(cleanPhone) {
+    if (!this.appConfigData) this.appConfigData = {};
+    if (!Array.isArray(this.appConfigData.vip_numbers)) this.appConfigData.vip_numbers = [];
+    const exists = this.appConfigData.vip_numbers.some(p => String(p).replace(/[^0-9]/g, '') === cleanPhone);
+    if (exists) {
+      this.appConfigData.vip_numbers = this.appConfigData.vip_numbers.filter(p => String(p).replace(/[^0-9]/g, '') !== cleanPhone);
+      window.showToast('تمت إزالة العميل من العمولة المباشرة - اضغط حفظ للتأكيد', 'info');
+    } else {
+      this.appConfigData.vip_numbers.push(cleanPhone);
+      window.showToast('تمت إضافة العميل للعمولة المباشرة - اضغط حفظ للتأكيد', 'success');
+    }
+    this.renderRatesAndUpdateView();
+  }
+
   addVipNumber() {
     const inp = document.getElementById('newVipNumberInput');
     if (!inp) return;
@@ -2752,7 +2820,7 @@ class AppController {
   removeVipNumber(phone) {
     if (!this.appConfigData || !Array.isArray(this.appConfigData.vip_numbers)) return;
     this.appConfigData.vip_numbers = this.appConfigData.vip_numbers.filter(p => String(p) !== String(phone));
-    window.showToast(`تم حذف الرقم ${phone} من قائمة VIP - اضغط حفظ للتأكيد في فايربيس`, 'info');
+    window.showToast(`تمت إزالة العميل (${phone}) من العمولة المباشرة - اضغط حفظ للتأكيد في فايربيس`, 'info');
     this.renderRatesAndUpdateView();
   }
 
