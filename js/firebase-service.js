@@ -942,43 +942,13 @@ class FirebaseService {
   // إعدادات ومفاتيح إرسال الإشعارات السحابية الرسمية FCM V1
   // ==========================================
   _fcmV1Config = {
-    projectId: 'al-qahoum',
-    clientEmail: 'firebase-adminsdk-fbsvc@al-qahoum.iam.gserviceaccount.com',
-    privateKey: `-----BEGIN PRIVATE KEY-----
-MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDJKHCp23QDNxgJ
-yY47GZQK4ypcyZQ0HFk05FwvqSxbU3oS+ozsNLjsGKMOjeAEKA4cgjtGCg0IJTjC
-MflDck4QkyfT0N6X0A+PLKarFUQqJ4cy0+csVQ9bNNvESvufikgcmP64JSzsnx6Z
-KE/aH4+TjlL0t0r8urLlN0usrM7GzjpuuMAYFXVuLTDptCW9iAXwuzamb+mIqnER
-enizLYQZPvid3oFtUDNPUJUyjLCvmb3d38gaemkxhsEWQ0HeT8D+3p96NJv5/nt1
-DWUmXxwL5lIN44f+m7wIzz8t0Uw6syXvSRGfzNymz+e3+PrWPoEAjhfLz2U43VO6
-wTKP23vfAgMBAAECggEAL5AoU4FYRQpZ3LaTstWxc4GTGq1vJYMudJsqUPqnSlDK
-pIIpoBA3SVvp8h8JwPHXpFYGveDShAKJESHP1mrImpKw8ByLBUpk422jWwCERZNj
-HFmOZ6UVJHOzIw63wFlqA5kJYXEo1iopif1GJEUiJbmZU9OjH27lrd0NP578pXTi
-QYH8mOhgLcr4+TNXlWmOlbbN52sjwFJrJ8xrlYtMm2iXd/p/wBkTdvqhgvYEqgF4
-2aCqbVSi4lOf7iFHF7i0ykou5l07un6MYMMg1ceoxofYonC2pOk0n+r6J93a8FW3
-mcbwCBhHCf/x7dUm++gfN8Nj8Pzo0yhMO+IS+kY3wQKBgQDyLJQgzvsFCMOWwZZ7
-ESCVrcr6pAxyfOCim3QTyBhmTkda2nuBcR6uQedvCRtMX2rylruD5w1oatN5w6tt
-bYAaYD9uF1DWapzADhOTYACR5fucB3oCOEBUh5dLq4njZMW7Kz0JTg0jCN0UrBGj
-xgjLvF1pmXz0XE7pE+TFap6RbQKBgQDUpGb/2VfggDCHMD0byuo2yFWLNFQ2wfB5
-DAmCn18Xmj7N/kyJZFMHwsUgYvERUHpYHNMNHzhmB7/L/EVGFZ80YZRV/Ib1aFsk
-e7vO/AT090DDVfO/ThdQnznmPuAkzTGdQq71s0e8OP4gImL3GGsuueeIdS66FC2u
-6Twhm8S++wKBgBVsyDYW2bJaUiN2QP/mRgG3/GssNEW0spLwOda+Lxpt9nYdOiv7
-fAFipzz1i0q4blfD6hcDS/Ze7RKqsvHdbCXpOfNdcLNnfzKmjCjPp31A4X+uUab8
-nwRbcpEpPeu2MKAcdSvrkdH1qMl5Z54bmQ+dPI5pG9rqh7irH+QvSJQJAoGBAM7p
-hpwwxjTbJ910UBIqOgvClpLVAZki0DdJQjvLjoFuAuz5JUqPx8eGe8DO5hpeAB6b
-NbbQCVYm9jesq0/OHFOhG/Erv7sup3lxuUdorf4cVfV9PqiJeWBm/7UOu5az4DJR
-P+QvZn89yfJE453jMfCOz0BWHnjMx8Mqiut9Ik5fAoGBANWNqCXAob1pUnh9jc7K
-BoJ1d/5pHw0G3FHpz05AyphQy8gn1Kt+hsVXIxsV0r88amKHtvIJ0klaU7tZnRqp
-KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
-3+Igewc3NgGCdTuVeCmhDhsO
------END PRIVATE KEY-----`
+    projectId: 'al-qahoum'
   };
   _cachedFcmAccessToken = null;
   _cachedFcmTokenExpiry = 0;
 
   /**
-   * توليد توكن الوصول الآمن Google OAuth2 بالصلاحيات المطلوبة (FCM / Firestore / Authentication Admin)
-   * يستخدم jsrsasign أو Web Crypto بحسب البيئة المتوفرة لضمان العمل في file:/// وسيرفرات الويب
+   * طلب توكن Google OAuth2 من وسيط Vercel الآمن (/api/admin-proxy) باستخدام متغيرات البيئة
    */
   async getGoogleAccessToken(scope = 'https://www.googleapis.com/auth/firebase.messaging') {
     const now = Math.floor(Date.now() / 1000);
@@ -988,64 +958,27 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       return cached.token;
     }
 
-    const cfg = this._fcmV1Config;
-    const header = { alg: 'RS256', typ: 'JWT' };
-    const claim = {
-      iss: cfg.clientEmail,
-      scope: scope,
-      aud: 'https://oauth2.googleapis.com/token',
-      exp: now + 3600,
-      iat: now
-    };
-
-    let jwt = '';
-    // 1. استخدام مكتبة jsrsasign إذا كانت متوفرة (تعمل في كل البيئات بما فيها file:///)
-    if (typeof window !== 'undefined' && window.KJUR && window.KJUR.jws && window.KJUR.jws.JWS) {
-      jwt = window.KJUR.jws.JWS.sign('RS256', JSON.stringify(header), JSON.stringify(claim), cfg.privateKey);
-    } else if (typeof window !== 'undefined' && window.crypto && window.crypto.subtle) {
-      // 2. استخدام Web Crypto API كبديل في المتصفح الآمن
-      const pem = cfg.privateKey;
-      const pemHeader = '-----BEGIN PRIVATE KEY-----';
-      const pemFooter = '-----END PRIVATE KEY-----';
-      const pemContents = pem.substring(pem.indexOf(pemHeader) + pemHeader.length, pem.lastIndexOf(pemFooter)).replace(/\s+/g, '');
-      const binaryDer = Uint8Array.from(atob(pemContents), c => c.charCodeAt(0));
-
-      const cryptoKey = await window.crypto.subtle.importKey(
-        'pkcs8',
-        binaryDer.buffer,
-        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-        false,
-        ['sign']
-      );
-
-      const b64Url = (obj) => {
-        const str = typeof obj === 'string' ? obj : JSON.stringify(obj);
-        return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      };
-
-      const encHeader = b64Url(header);
-      const encClaim = b64Url(claim);
-      const dataToSign = new TextEncoder().encode(`${encHeader}.${encClaim}`);
-
-      const signature = await window.crypto.subtle.sign('RSASSA-PKCS1-v1_5', cryptoKey, dataToSign);
-      const encSig = btoa(String.fromCharCode(...new Uint8Array(signature))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      jwt = `${encHeader}.${encClaim}.${encSig}`;
-    } else {
-      throw new Error('لم يتم العثور على محرك تشفير JWT. يرجى التأكد من تحميل jsrsasign.min.js.');
-    }
-
-    const res = await fetch('https://oauth2.googleapis.com/token', {
+    const sessionToken = window.authManager?.getSessionToken?.() || '';
+    const res = await fetch('/api/admin-proxy', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-session': sessionToken
+      },
+      body: JSON.stringify({
+        action: 'get_google_token',
+        scope
+      })
     });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`فشل الحصول على تصريح جوجل السحابي (${res.status}): ${errText}`);
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      throw new Error(json.message || 'انتهت جلسة الإدارة، يرجى تسجيل الخروج ثم الدخول مجدداً.');
+    }
+    if (!res.ok || !json.access_token) {
+      throw new Error(json.message || `فشل الحصول على تصريح جوجل السحابي (${res.status})`);
     }
 
-    const json = await res.json();
     this._cachedAccessTokens[scope] = {
       token: json.access_token,
       expiry: now + (json.expires_in || 3600)

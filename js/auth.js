@@ -36,27 +36,40 @@ class AuthManager {
     return this.currentUser;
   }
 
+  getSessionToken() {
+    return this.currentUser?.sessionToken || '';
+  }
+
   /**
-   * تسجيل الدخول والتحقق من الهاتف وكلمة المرور
+   * تسجيل الدخول والتحقق من الهاتف وكلمة المرور عبر خادم Vercel الآمن
    */
   async login(phone, password) {
-    // محاكاة تأخير بسيط واقعي لشبكة الأمان
-    await new Promise((resolve) => setTimeout(resolve, 400));
-
     const state = this.engine.getState();
-    const users = state.users || [];
-
     const toEng = window.toEnglishDigits || ((s) => s);
     const cleanPhone = toEng(String(phone || '').trim());
     const cleanPass = String(password || '').trim();
 
-    const user = users.find(
-      (u) => u.phone === cleanPhone && u.password === cleanPass && u.status === 'active'
-    );
-
-    if (!user) {
-      throw new Error('رقم الهاتف أو كلمة المرور غير صحيحة. يرجى التأكد من البيانات.');
+    const res = await fetch('/api/admin-proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'verify_admin_login',
+        phone: cleanPhone,
+        password: cleanPass
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success || !data.sessionToken) {
+      throw new Error(data.message || 'رقم الهاتف أو كلمة المرور غير صحيحة. يرجى التأكد من البيانات.');
     }
+
+    const user = data.user || {
+      id: 'usr-1',
+      name: 'القحوم موبايل',
+      phone: cleanPhone,
+      role: 'super_admin',
+      roleTitle: 'مدير عام بصلاحيات كاملة'
+    };
 
     const sessionUser = {
       id: user.id,
@@ -64,12 +77,12 @@ class AuthManager {
       phone: user.phone,
       role: user.role,
       roleTitle: user.roleTitle,
+      sessionToken: data.sessionToken,
       loggedInAt: new Date().toISOString()
     };
 
     this.saveSession(sessionUser);
 
-    // تسجيل التدقيق الأمني
     this.engine.logAudit(state, {
       user: user.name,
       role: user.role,

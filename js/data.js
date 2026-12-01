@@ -12,21 +12,10 @@ const DEFAULT_STATE = {
       id: 'usr-1',
       name: 'القحوم موبايل',
       phone: '771042329',
-      password: '771042329mn', // بيانات الدخول المعتمدة
       role: 'super_admin',
       roleTitle: 'مدير عام بصلاحيات كاملة',
       status: 'active',
       createdAt: '2026-01-01'
-    },
-    {
-      id: 'usr-2',
-      name: 'أحمد المحاسب المالي',
-      phone: '777000111',
-      password: '123456_demo',
-      role: 'accountant',
-      roleTitle: 'محاسب مالي',
-      status: 'active',
-      createdAt: '2026-02-15'
     }
   ],
 
@@ -46,7 +35,7 @@ const DEFAULT_STATE = {
     providerConfig: {
       providerName: 'Star Mobile External Provider',
       apiUrl: 'https://star26.vercel.app/api/external/v1',
-      apiKey: 'star_27cwiz9sw1ehc7t38svv9am',
+      apiKey: '',
       connectionStatus: 'connected',
       lastSync: new Date().toISOString(),
       balanceCurrency: 'ريال يمني',

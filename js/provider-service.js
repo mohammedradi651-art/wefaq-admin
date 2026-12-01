@@ -7,7 +7,7 @@ class ProviderService {
   constructor(engine) {
     this.engine = engine;
     this.defaultBaseUrl = 'https://star26.vercel.app/api/external/v1';
-    this.defaultApiKey = 'star_27cwiz9sw1ehc7t38svv9am';
+    this.defaultApiKey = '';
   }
 
   getConfig() {
@@ -83,30 +83,27 @@ class ProviderService {
       }
     }
 
-    const baseApi = this.getBaseApiUrl();
     let cleanEndpoint = endpoint.replace(/^\/+/, '');
     if (cleanEndpoint.startsWith('api/external/v1/')) {
       cleanEndpoint = cleanEndpoint.replace(/^api\/external\/v1\//, '');
     }
-    const url = `${baseApi}/${cleanEndpoint}`;
     const startTime = performance.now();
 
     try {
-      const fetchHeaders = {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.apiKey || this.defaultApiKey}`
-      };
-
-      const fetchOptions = {
-        method,
-        headers: fetchHeaders
-      };
-
-      if (method !== 'GET' && method !== 'HEAD' && body !== undefined) {
-        fetchOptions.body = JSON.stringify(body);
-      }
-
-      const response = await fetch(url, fetchOptions);
+      const sessionToken = window.authManager?.getSessionToken?.() || '';
+      const response = await fetch('/api/admin-proxy', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-session': sessionToken
+        },
+        body: JSON.stringify({
+          action: 'starmobile_proxy',
+          method,
+          endpoint: cleanEndpoint,
+          body
+        })
+      });
       const ping = Math.round(performance.now() - startTime);
       const data = await response.json().catch(() => null);
 
@@ -155,9 +152,7 @@ class ProviderService {
 
   /**
    * استعلام الرصيد الحالي لدى المزود
-   * المسار: GET /balance
-   * التوثيق: Authorization: Bearer star_27cwiz9sw1ehc7t38svv9am
-   * لا يحتاج Body
+   * المسار: GET /balance (عبر وسيط الخادم الآمن)
    */
   async queryBalance() {
     const res = await this.request('balance', { method: 'GET' });

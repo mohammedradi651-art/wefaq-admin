@@ -1,0 +1,200 @@
+const crypto = require('crypto');
+
+function getSessionSecret() {
+  return (
+    process.env.ADMIN_WEBHOOK_SECRET ||
+    process.env.BANK_WEBHOOK_SECRET ||
+    crypto
+      .createHash('sha256')
+      .update(process.env.FIREBASE_PRIVATE_KEY || 'fallback_not_for_prod')
+      .digest('hex')
+  );
+}
+
+function signAdminSession(payload) {
+  const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(data)
+    .digest('base64url');
+  return `${data}.${sig}`;
+}
+
+function verifyAdminSession(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [data, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(data)
+    .digest('base64url');
+  if (sig.length !== expectedSig.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    if (!parsed || !parsed.exp || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+let tokenCache = {};
+
+async function getGoogleAccessTokenServer(scope) {
+  const now = Math.floor(Date.now() / 1000);
+  const cached = tokenCache[scope];
+  if (cached && now < cached.exp - 300) {
+    return { access_token: cached.token, expires_in: cached.exp - now };
+  }
+
+  const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim();
+  const privateKey = (process.env.FIREBASE_PRIVATE_KEY || '')
+    .replace(/\\n/g, '\n')
+    .trim();
+
+  if (!clientEmail || !privateKey) {
+    throw new Error('Missing FIREBASE_CLIENT_EMAIL or FIREBASE_PRIVATE_KEY in Vercel env');
+  }
+
+  const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const header = { alg: 'RS256', typ: 'JWT' };
+  const claim = {
+    iss: clientEmail,
+    scope,
+    aud: 'https://oauth2.googleapis.com/token',
+    exp: now + 3600,
+    iat: now,
+  };
+  const data = `${b64(header)}.${b64(claim)}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(data);
+  const jwt = `${data}.${signer.sign(privateKey, 'base64url')}`;
+
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: jwt,
+    }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.access_token) {
+    throw new Error(json.error_description || json.error || `OAuth error ${res.status}`);
+  }
+  const exp = now + (json.expires_in || 3600);
+  tokenCache[scope] = { token: json.access_token, exp };
+  return { access_token: json.access_token, expires_in: json.expires_in || 3600 };
+}
+
+module.exports = async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-admin-session');
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') {
+    return res.status(405).json({ success: false, message: 'Method Not Allowed' });
+  }
+
+  try {
+    const body =
+      typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+    const action = String(body.action || '').trim();
+
+    if (action === 'verify_admin_login') {
+      const phone = String(body.phone || '').trim();
+      const password = String(body.password || '').trim();
+      const expectedPassword = (process.env.ADMIN_LOGIN_PASSWORD || '').trim();
+      if (!expectedPassword) {
+        return res.status(500).json({
+          success: false,
+          message: 'ADMIN_LOGIN_PASSWORD is not configured in Vercel',
+        });
+      }
+      if (phone === '771042329' && password === expectedPassword) {
+        const sessionToken = signAdminSession({
+          phone,
+          role: 'super_admin',
+          exp: Date.now() + 24 * 60 * 60 * 1000,
+        });
+        return res.status(200).json({
+          success: true,
+          sessionToken,
+          user: {
+            id: 'usr-1',
+            name: 'القحوم موبايل',
+            phone: '771042329',
+            role: 'super_admin',
+            roleTitle: 'مدير عام بصلاحيات كاملة',
+          },
+        });
+      }
+      return res.status(401).json({
+        success: false,
+        message: 'رقم الهاتف أو كلمة المرور غير صحيحة.',
+      });
+    }
+
+    const sessionToken = req.headers['x-admin-session'];
+    const session = verifyAdminSession(sessionToken);
+    if (!session) {
+      return res.status(401).json({
+        success: false,
+        message: 'انتهت جلسة الإدارة، يرجى تسجيل الدخول مجدداً.',
+      });
+    }
+
+    if (action === 'get_google_token') {
+      const scope = String(
+        body.scope || 'https://www.googleapis.com/auth/firebase.messaging'
+      ).trim();
+      const tokenResult = await getGoogleAccessTokenServer(scope);
+      return res.status(200).json({ success: true, ...tokenResult });
+    }
+
+    if (action === 'starmobile_proxy') {
+      const base = (process.env.STAR_MOBILE_BASE_URL || 'https://star26.vercel.app')
+        .trim()
+        .replace(/\/+$/, '');
+      const apiKey = (process.env.STAR_MOBILE_API_KEY || '').trim();
+      if (!apiKey) {
+        return res.status(500).json({
+          success: false,
+          message: 'STAR_MOBILE_API_KEY is not configured in Vercel',
+        });
+      }
+      const cleanEndpoint = String(body.endpoint || '')
+        .replace(/^\/+/, '')
+        .replace(/^api\/external\/v1\//, '');
+      const method = String(body.method || 'GET').toUpperCase();
+      const targetUrl = `${base}/api/external/v1/${cleanEndpoint}`;
+
+      const fetchOpts = {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+      };
+      if (method !== 'GET' && method !== 'HEAD' && body.body !== undefined) {
+        fetchOpts.body = JSON.stringify(body.body);
+      }
+      const upstream = await fetch(targetUrl, fetchOpts);
+      const data = await upstream.json().catch(() => null);
+      return res.status(upstream.status).json(
+        data || { success: false, message: `Upstream ${upstream.status}` }
+      );
+    }
+
+    return res.status(400).json({ success: false, message: 'Unknown action' });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      message: err.message || 'Internal Server Error',
+    });
+  }
+};
