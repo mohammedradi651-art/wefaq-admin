@@ -1426,7 +1426,10 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       }
     }
     const cleanNote = (notes || '').trim();
-    const formattedNote = cleanNote ? `إيداع عبر ${sourceName} - ${cleanNote}` : `إيداع عبر ${sourceName}`;
+    const isCashDeposit = paymentMethod !== 'bank';
+    const formattedNote = isCashDeposit
+      ? (cleanNote ? `مبلغ تأمين بسداد نقداً - ${cleanNote}` : 'مبلغ تأمين بسداد نقداً')
+      : (cleanNote ? `إيداع عبر ${sourceName} - ${cleanNote}` : `إيداع عبر ${sourceName}`);
 
     const trxId = this._generateRandomOpId();
     const nowYemenIso = this._yemenIso();
@@ -1436,7 +1439,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
       id: trxId,
       transactionType: 'تغذية رصيد (شحن)',
       operationType: 'شحن رصيد عميل',
-      network: paymentMethod === 'bank' ? sourceName : 'إيداع عبر الكاش',
+      network: paymentMethod === 'bank' ? sourceName : 'مبلغ تأمين بسداد نقداً',
       category: 'شحن',
       cardNumber: '',
       targetPhone: customer.phone || '',
