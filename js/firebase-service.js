@@ -2240,6 +2240,37 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
   }
 
   /**
+   * تحديث حقول محددة فقط في Lineage/app_config بدون المساس بباقي الحقول (مثل النسب والتحديث)
+   */
+  async patchAppConfigFields(partialConfig) {
+    try {
+      const keys = Object.keys(partialConfig || {});
+      if (keys.length === 0) return true;
+      const maskParams = keys
+        .map(k => `updateMask.fieldPaths=${encodeURIComponent(k)}`)
+        .join('&');
+      const url = `${this.baseUrl}/Lineage/app_config?${maskParams}&key=${this.apiKey}`;
+      const fields = {};
+      for (const k of keys) {
+        fields[k] = this._toFirestoreValue(partialConfig[k]);
+      }
+      const res = await fetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields })
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`فشل الحفظ في فايربيس (${res.status}): ${text}`);
+      }
+      return true;
+    } catch (e) {
+      console.error('Error patching app_config fields in Firebase:', e);
+      throw e;
+    }
+  }
+
+  /**
    * إرسال إشعارات سحابية وحفظها في الإشعارات الشخصية عند تعديل النسب
    * - النسبة العامة: للمستخدمين العاديين وأصحاب العمولات المتقدمة (بدون أصحاب العمولة المباشرة)
    * - العمولة المباشرة: لأصحاب العمولة المباشرة فقط

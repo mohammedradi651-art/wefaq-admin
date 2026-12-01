@@ -341,6 +341,9 @@ class AppController {
       case 'sms-templates':
         this.renderSmsTemplatesView();
         break;
+      case 'service-control':
+        this.renderServiceControlView();
+        break;
       default:
         pageContent.innerHTML = this.renderDashboardView();
         this.initDashboardCharts();
@@ -4020,6 +4023,179 @@ class AppController {
       window.showToast('تم حفظ قوالب رسائل SMS وتحديث الكاش بنجاح', 'success');
     } catch (err) {
       window.showToast(err.message || 'تعذر حفظ القوالب', 'error');
+    }
+  }
+
+  getControlledServicesMeta() {
+    return [
+      { key: 'yemen_mobile', label: 'يمن موبايل', group: 'الاتصالات', icon: 'fa-mobile-screen-button', color: '#dc2626' },
+      { key: 'you', label: 'يو (YOU)', group: 'الاتصالات', icon: 'fa-signal', color: '#ca8a04' },
+      { key: 'sabafon', label: 'سبأفون', group: 'الاتصالات', icon: 'fa-tower-cell', color: '#0284c7' },
+      { key: 'wy', label: 'واي (Y)', group: 'الاتصالات', icon: 'fa-wifi', color: '#7c3aed' },
+      { key: 'yemen_4g', label: 'يمن فورجي (4G)', group: 'الاتصالات', icon: 'fa-bolt', color: '#2563eb' },
+      { key: 'aden_net', label: 'عدن نت', group: 'الاتصالات', icon: 'fa-globe', color: '#0891b2' },
+      { key: 'internet_and_telephone', label: 'الهاتف الثابت والإنترنت الأرضي', group: 'الاتصالات', icon: 'fa-phone-volume', color: '#0d9488' },
+      { key: 'networks', label: 'الشبكات (كروت الواي فاي)', group: 'الخدمات المحلية والمالية', icon: 'fa-network-wired', color: '#db2777' },
+      { key: 'alwadi', label: 'منظومة الوادي', group: 'الخدمات المحلية والمالية', icon: 'fa-satellite-dish', color: '#ea580c' },
+      { key: 'electricity', label: 'سداد الكهرباء', group: 'الخدمات المحلية والمالية', icon: 'fa-lightbulb', color: '#d97706' },
+      { key: 'water', label: 'سداد الماء', group: 'الخدمات المحلية والمالية', icon: 'fa-droplet', color: '#0284c7' },
+      { key: 'transfer', label: 'تحويل لمشترك', group: 'الخدمات المحلية والمالية', icon: 'fa-money-bill-transfer', color: '#16a34a' },
+      { key: 'feed_account', label: 'غذي حسابك', group: 'الخدمات المحلية والمالية', icon: 'fa-wallet', color: '#059669' },
+      { key: 'add_network', label: 'أضف شبكتك', group: 'الخدمات المحلية والمالية', icon: 'fa-plus-circle', color: '#9333ea' },
+      { key: 'games_pubg', label: 'ببجي (PUBG)', group: 'الألعاب', icon: 'fa-gamepad', color: '#b45309' },
+      { key: 'games_freefire', label: 'فري فاير (Free Fire)', group: 'الألعاب', icon: 'fa-fire', color: '#e11d48' },
+    ];
+  }
+
+  async renderServiceControlView() {
+    const pageContent = document.getElementById('pageContent');
+    if (!pageContent) return;
+
+    pageContent.innerHTML = `
+      <div class="page-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <div>
+          <h1 class="page-title"><i class="fa-solid fa-shield-halved" style="color:#ef4444; margin-left:8px;"></i>إدارة وإيقاف الخدمات (وضع الصيانة)</h1>
+          <p class="page-subtitle">تحكم كامل بإيقاف خدمات محددة أو إيقاف جميع خدمات التطبيق مؤقتاً بـ 0 قراءات إضافية (مستند واحد: Lineage/app_config)</p>
+        </div>
+        <button class="btn-primary" id="saveServiceControlBtn" onclick="app.saveServiceControlToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:10px 24px; font-weight:700; border-radius:8px; box-shadow:0 4px 14px rgba(178,4,67,0.3);">
+          <i class="fa-solid fa-floppy-disk"></i> حفظ التعديلات
+        </button>
+      </div>
+      <div id="serviceControlContainer" style="margin-top:16px;">
+        <div class="card" style="padding:36px; text-align:center;">
+          <i class="fa-solid fa-spinner fa-spin" style="font-size:26px; color:#B20443;"></i>
+          <p style="margin-top:10px; color:var(--text-muted); font-weight:700;">جاري تحميل حالة الخدمات من Firebase...</p>
+        </div>
+      </div>
+    `;
+
+    try {
+      const cfg = await this.firebase.fetchAppConfig();
+      this.appConfigData = cfg || {};
+      const allDisabled = cfg?.allServicesDisabled === true;
+      const disabledMap = (cfg?.disabledServices && typeof cfg.disabledServices === 'object') ? cfg.disabledServices : {};
+      const maintenanceMsg = String(cfg?.maintenanceMessage || 'الخدمة متوقفة مؤقتاً للصيانة، يرجى المحاولة لاحقاً.');
+      const services = this.getControlledServicesMeta();
+      const groups = ['الاتصالات', 'الخدمات المحلية والمالية', 'الألعاب'];
+
+      const container = document.getElementById('serviceControlContainer');
+      if (!container) return;
+
+      container.innerHTML = `
+        <div class="card" style="padding:18px 20px; margin-bottom:18px; border:2px solid ${allDisabled ? '#ef4444' : '#e2e8f0'}; background:${allDisabled ? 'rgba(239,68,68,0.05)' : 'var(--bg-card)'};">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px;">
+            <div>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <i class="fa-solid fa-power-off" style="color:#ef4444; font-size:18px;"></i>
+                <strong style="font-size:16px; color:var(--text-main);">إيقاف جميع خدمات التطبيق بالكامل (صيانة شاملة)</strong>
+              </div>
+              <p style="margin:6px 0 0; font-size:12.5px; color:var(--text-muted);">عند التفعيل، تتوقف جميع عمليات الشحن والسداد والتحويل والتغذية والألعاب فوراً في التطبيق مع إظهار رسالة الصيانة للعملاء.</p>
+            </div>
+            <label style="display:flex; align-items:center; gap:10px; cursor:pointer; padding:10px 16px; border-radius:12px; background:${allDisabled ? '#fee2e2' : '#f1f5f9'}; border:1px solid ${allDisabled ? '#fca5a5' : '#cbd5e1'}; font-weight:800; color:${allDisabled ? '#dc2626' : '#334155'};">
+              <input type="checkbox" id="allServicesDisabledToggle" ${allDisabled ? 'checked' : ''} onchange="app.toggleAllServicesControl(this.checked)" style="width:18px; height:18px; accent-color:#dc2626;" />
+              <span id="allServicesDisabledLabel">${allDisabled ? 'جميع الخدمات متوقفة حالياً' : 'تفعيل الإيقاف الشامل'}</span>
+            </label>
+          </div>
+          <div style="margin-top:14px;">
+            <label style="display:block; font-size:12.5px; font-weight:800; color:var(--text-main); margin-bottom:6px;">رسالة الصيانة التي تظهر للمستخدم:</label>
+            <input type="text" id="maintenanceMessageInput" value="${maintenanceMsg.replace(/"/g, '&quot;')}" style="width:100%; padding:10px 14px; border:1px solid var(--border-color); border-radius:10px; font-family:inherit; font-size:13.5px;" placeholder="الخدمة متوقفة مؤقتاً للصيانة، يرجى المحاولة لاحقاً." />
+          </div>
+        </div>
+
+        ${groups.map(groupName => {
+          const groupItems = services.filter(s => s.group === groupName);
+          return `
+            <div class="card" style="padding:18px 20px; margin-bottom:16px;">
+              <h3 style="margin:0 0 14px; font-size:15px; font-weight:800; color:var(--text-main);">${groupName}</h3>
+              <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:12px;">
+                ${groupItems.map(item => {
+                  const isStopped = disabledMap[item.key] === true;
+                  return `
+                    <div id="svc_card_${item.key}" style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 14px; border-radius:12px; border:1.5px solid ${isStopped ? '#fca5a5' : '#e2e8f0'}; background:${isStopped ? '#fff1f2' : '#f8fafc'};">
+                      <div style="display:flex; align-items:center; gap:10px;">
+                        <div style="width:36px; height:36px; border-radius:10px; background:${item.color}18; color:${item.color}; display:flex; align-items:center; justify-content:center; font-size:15px;">
+                          <i class="fa-solid ${item.icon}"></i>
+                        </div>
+                        <div>
+                          <div style="font-size:13.5px; font-weight:800; color:#0f172a;">${item.label}</div>
+                          <div id="svc_status_${item.key}" style="font-size:11.5px; font-weight:700; color:${isStopped ? '#dc2626' : '#16a34a'};">
+                            ${isStopped ? 'متوقفة للصيانة' : 'تعمل بشكل طبيعي'}
+                          </div>
+                        </div>
+                      </div>
+                      <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:12px; font-weight:800; color:#dc2626;">
+                        <input type="checkbox" class="svc-stop-checkbox" data-key="${item.key}" id="svc_stop_${item.key}" ${isStopped ? 'checked' : ''} onchange="app.updateServiceControlCardStyle('${item.key}', this.checked)" style="width:17px; height:17px; accent-color:#dc2626;" />
+                        إيقاف
+                      </label>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      `;
+    } catch (err) {
+      const container = document.getElementById('serviceControlContainer');
+      if (container) {
+        container.innerHTML = `<div class="card" style="padding:24px; color:#dc2626; text-align:center; font-weight:700;">تعذر تحميل الإعدادات: ${err.message || err}</div>`;
+      }
+    }
+  }
+
+  toggleAllServicesControl(checked) {
+    const lbl = document.getElementById('allServicesDisabledLabel');
+    if (lbl) {
+      lbl.textContent = checked ? 'جميع الخدمات متوقفة حالياً' : 'تفعيل الإيقاف الشامل';
+    }
+  }
+
+  updateServiceControlCardStyle(key, isStopped) {
+    const card = document.getElementById(`svc_card_${key}`);
+    const status = document.getElementById(`svc_status_${key}`);
+    if (card) {
+      card.style.borderColor = isStopped ? '#fca5a5' : '#e2e8f0';
+      card.style.background = isStopped ? '#fff1f2' : '#f8fafc';
+    }
+    if (status) {
+      status.style.color = isStopped ? '#dc2626' : '#16a34a';
+      status.textContent = isStopped ? 'متوقفة للصيانة' : 'تعمل بشكل طبيعي';
+    }
+  }
+
+  async saveServiceControlToFirebase(btn) {
+    const allToggle = document.getElementById('allServicesDisabledToggle');
+    const msgInput = document.getElementById('maintenanceMessageInput');
+    const checkboxes = document.querySelectorAll('.svc-stop-checkbox');
+
+    const disabledServices = {};
+    checkboxes.forEach(cb => {
+      const k = cb.getAttribute('data-key');
+      if (k) disabledServices[k] = cb.checked === true;
+    });
+
+    const payload = {
+      allServicesDisabled: allToggle ? allToggle.checked === true : false,
+      disabledServices,
+      maintenanceMessage: (msgInput?.value || '').trim() || 'الخدمة متوقفة مؤقتاً للصيانة، يرجى المحاولة لاحقاً.',
+    };
+
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ...';
+    }
+
+    try {
+      await this.firebase.patchAppConfigFields(payload);
+      window.showToast('تم حفظ حالة الخدمات وإرسال التحديث للتطبيق فوراً', 'success');
+    } catch (err) {
+      window.showToast(err.message || 'تعذر حفظ حالة الخدمات', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
     }
   }
 }
