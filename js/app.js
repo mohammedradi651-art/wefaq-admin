@@ -4028,22 +4028,22 @@ class AppController {
 
   getControlledServicesMeta() {
     return [
-      { key: 'yemen_mobile', label: 'يمن موبايل', group: 'الاتصالات', icon: 'fa-mobile-screen-button', color: '#dc2626' },
-      { key: 'you', label: 'يو (YOU)', group: 'الاتصالات', icon: 'fa-signal', color: '#ca8a04' },
-      { key: 'sabafon', label: 'سبأفون', group: 'الاتصالات', icon: 'fa-tower-cell', color: '#0284c7' },
-      { key: 'wy', label: 'واي (Y)', group: 'الاتصالات', icon: 'fa-wifi', color: '#7c3aed' },
-      { key: 'yemen_4g', label: 'يمن فورجي (4G)', group: 'الاتصالات', icon: 'fa-bolt', color: '#2563eb' },
-      { key: 'aden_net', label: 'عدن نت', group: 'الاتصالات', icon: 'fa-globe', color: '#0891b2' },
-      { key: 'internet_and_telephone', label: 'الهاتف الثابت والإنترنت الأرضي', group: 'الاتصالات', icon: 'fa-phone-volume', color: '#0d9488' },
-      { key: 'networks', label: 'الشبكات (كروت الواي فاي)', group: 'الخدمات المحلية والمالية', icon: 'fa-network-wired', color: '#db2777' },
-      { key: 'alwadi', label: 'منظومة الوادي', group: 'الخدمات المحلية والمالية', icon: 'fa-satellite-dish', color: '#ea580c' },
-      { key: 'electricity', label: 'سداد الكهرباء', group: 'الخدمات المحلية والمالية', icon: 'fa-lightbulb', color: '#d97706' },
-      { key: 'water', label: 'سداد الماء', group: 'الخدمات المحلية والمالية', icon: 'fa-droplet', color: '#0284c7' },
-      { key: 'transfer', label: 'تحويل لمشترك', group: 'الخدمات المحلية والمالية', icon: 'fa-money-bill-transfer', color: '#16a34a' },
-      { key: 'feed_account', label: 'غذي حسابك', group: 'الخدمات المحلية والمالية', icon: 'fa-wallet', color: '#059669' },
-      { key: 'add_network', label: 'أضف شبكتك', group: 'الخدمات المحلية والمالية', icon: 'fa-plus-circle', color: '#9333ea' },
-      { key: 'games_pubg', label: 'ببجي (PUBG)', group: 'الألعاب', icon: 'fa-gamepad', color: '#b45309' },
-      { key: 'games_freefire', label: 'فري فاير (Free Fire)', group: 'الألعاب', icon: 'fa-fire', color: '#e11d48' },
+      { key: 'yemen_mobile', label: 'يمن موبايل', group: 'الاتصالات', logo: 'assets/images/mobel.png', color: '#dc2626' },
+      { key: 'you', label: 'يو (YOU)', group: 'الاتصالات', logo: 'assets/images/you.png', color: '#ca8a04' },
+      { key: 'sabafon', label: 'سبأفون', group: 'الاتصالات', logo: 'assets/images/spfoon.png', color: '#0284c7' },
+      { key: 'wy', label: 'واي (Y)', group: 'الاتصالات', logo: 'assets/images/y.png', color: '#7c3aed' },
+      { key: 'yemen_4g', label: 'يمن فورجي (4G)', group: 'الاتصالات', logo: 'assets/images/g4.png', color: '#2563eb' },
+      { key: 'aden_net', label: 'عدن نت', group: 'الاتصالات', logo: 'assets/images/aden.png', color: '#0891b2' },
+      { key: 'internet_and_telephone', label: 'الهاتف الثابت والإنترنت الأرضي', group: 'الاتصالات', logo: 'assets/images/hatf.png', color: '#0d9488' },
+      { key: 'networks', label: 'الشبكات (كروت الواي فاي)', group: 'الخدمات المحلية والمالية', logo: 'assets/images/service_shbkat.png', color: '#db2777' },
+      { key: 'alwadi', label: 'منظومة الوادي', group: 'الخدمات المحلية والمالية', logo: 'assets/images/wadi.jpg', color: '#ea580c' },
+      { key: 'electricity', label: 'سداد الكهرباء', group: 'الخدمات المحلية والمالية', logo: 'assets/images/khrba.jpg', color: '#d97706' },
+      { key: 'water', label: 'سداد الماء', group: 'الخدمات المحلية والمالية', logo: 'assets/images/maa.jpg', color: '#0284c7' },
+      { key: 'transfer', label: 'تحويل لمشترك', group: 'الخدمات المحلية والمالية', logo: 'assets/images/service_tahwel.png', color: '#16a34a' },
+      { key: 'feed_account', label: 'غذي حسابك', group: 'الخدمات المحلية والمالية', logo: 'assets/images/service_tadia.png', color: '#059669' },
+      { key: 'add_network', label: 'أضف شبكتك', group: 'الخدمات المحلية والمالية', logo: 'assets/images/logo.jpg', color: '#9333ea' },
+      { key: 'games_pubg', label: 'ببجي (PUBG)', group: 'الألعاب', logo: 'assets/images/bbgi.jpg', color: '#b45309' },
+      { key: 'games_freefire', label: 'فري فاير (Free Fire)', group: 'الألعاب', logo: 'assets/images/fri farr.jpg', color: '#e11d48' },
     ];
   }
 
@@ -4112,25 +4112,27 @@ class AppController {
                 <h3 style="margin:0; font-size:15.5px; font-weight:900; color:var(--text-main);">${groupName}</h3>
                 <span style="font-size:12px; font-weight:700; color:var(--text-muted);">${groupItems.length} خدمات</span>
               </div>
-              <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(270px, 1fr)); gap:12px;">
+              <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:14px;">
                 ${groupItems.map(item => {
                   const isStopped = disabledMap[item.key] === true;
                   return `
-                    <div id="svc_card_${item.key}" style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 14px; border-radius:12px; border:1.5px solid ${isStopped ? '#ef4444' : 'var(--border-color)'}; background:${isStopped ? 'rgba(239,68,68,0.06)' : 'var(--bg-body)'}; transition:all 0.2s ease;">
-                      <div style="display:flex; align-items:center; gap:10px;">
-                        <div style="width:38px; height:38px; border-radius:10px; background:${item.color}1a; color:${item.color}; display:flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0;">
-                          <i class="fa-solid ${item.icon}"></i>
+                    <div id="svc_card_${item.key}" style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 16px; border-radius:14px; border:1.5px solid ${isStopped ? 'rgba(239,68,68,0.55)' : 'var(--border-color)'}; background:${isStopped ? 'rgba(239,68,68,0.05)' : 'var(--bg-body)'}; transition:all 0.2s ease;">
+                      <div style="display:flex; align-items:center; gap:12px; min-width:0;">
+                        <div style="width:48px; height:48px; border-radius:12px; background:#ffffff; border:1px solid var(--border-color); padding:5px; display:flex; align-items:center; justify-content:center; flex-shrink:0; box-shadow:0 2px 6px rgba(0,0,0,0.05);">
+                          <img src="${item.logo}" alt="${item.label}" style="width:100%; height:100%; object-fit:contain; border-radius:8px; ${isStopped ? 'filter:grayscale(75%); opacity:0.7;' : ''}" id="svc_logo_${item.key}" />
                         </div>
-                        <div>
-                          <div style="font-size:13.5px; font-weight:800; color:var(--text-main);">${item.label}</div>
-                          <div id="svc_status_${item.key}" style="font-size:11.5px; font-weight:700; color:${isStopped ? '#ef4444' : '#16a34a'}; margin-top:2px;">
-                            ${isStopped ? 'متوقفة للصيانة' : 'تعمل بشكل طبيعي'}
+                        <div style="min-width:0;">
+                          <div style="font-size:14px; font-weight:800; color:var(--text-main); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${item.label}</div>
+                          <div id="svc_status_${item.key}" style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700; color:${isStopped ? '#ef4444' : '#16a34a'}; margin-top:4px;">
+                            <span style="width:7px; height:7px; border-radius:50%; background:${isStopped ? '#ef4444' : '#16a34a'}; display:inline-block;"></span>
+                            <span>${isStopped ? 'متوقفة للصيانة' : 'تعمل بشكل طبيعي'}</span>
                           </div>
                         </div>
                       </div>
-                      <label style="display:flex; align-items:center; gap:6px; cursor:pointer; padding:6px 10px; border-radius:8px; background:${isStopped ? 'rgba(239,68,68,0.12)' : 'transparent'}; font-size:12px; font-weight:800; color:#ef4444; flex-shrink:0;">
-                        <input type="checkbox" class="svc-stop-checkbox" data-key="${item.key}" id="svc_stop_${item.key}" ${isStopped ? 'checked' : ''} onchange="app.updateServiceControlCardStyle('${item.key}', this.checked)" style="width:17px; height:17px; accent-color:#ef4444;" />
-                        إيقاف
+                      <label title="إيقاف / تشغيل الخدمة" style="position:relative; display:inline-block; width:46px; height:26px; flex-shrink:0; cursor:pointer;">
+                        <input type="checkbox" class="svc-stop-checkbox" data-key="${item.key}" id="svc_stop_${item.key}" ${isStopped ? 'checked' : ''} onchange="app.updateServiceControlCardStyle('${item.key}', this.checked)" style="opacity:0; width:0; height:0;" />
+                        <span id="svc_track_${item.key}" style="position:absolute; inset:0; border-radius:999px; background:${isStopped ? '#ef4444' : '#cbd5e1'}; transition:0.25s;"></span>
+                        <span id="svc_knob_${item.key}" style="position:absolute; top:3px; ${isStopped ? 'right:3px;' : 'right:23px;'} width:20px; height:20px; border-radius:50%; background:#ffffff; box-shadow:0 1px 4px rgba(0,0,0,0.25); transition:0.25s;"></span>
                       </label>
                     </div>
                   `;
@@ -4158,14 +4160,23 @@ class AppController {
   updateServiceControlCardStyle(key, isStopped) {
     const card = document.getElementById(`svc_card_${key}`);
     const status = document.getElementById(`svc_status_${key}`);
+    const logo = document.getElementById(`svc_logo_${key}`);
+    const track = document.getElementById(`svc_track_${key}`);
+    const knob = document.getElementById(`svc_knob_${key}`);
     if (card) {
-      card.style.borderColor = isStopped ? '#ef4444' : 'var(--border-color)';
-      card.style.background = isStopped ? 'rgba(239,68,68,0.06)' : 'var(--bg-body)';
+      card.style.borderColor = isStopped ? 'rgba(239,68,68,0.55)' : 'var(--border-color)';
+      card.style.background = isStopped ? 'rgba(239,68,68,0.05)' : 'var(--bg-body)';
     }
     if (status) {
       status.style.color = isStopped ? '#ef4444' : '#16a34a';
-      status.textContent = isStopped ? 'متوقفة للصيانة' : 'تعمل بشكل طبيعي';
+      status.innerHTML = `<span style="width:7px; height:7px; border-radius:50%; background:${isStopped ? '#ef4444' : '#16a34a'}; display:inline-block;"></span><span>${isStopped ? 'متوقفة للصيانة' : 'تعمل بشكل طبيعي'}</span>`;
     }
+    if (logo) {
+      logo.style.filter = isStopped ? 'grayscale(75%)' : 'none';
+      logo.style.opacity = isStopped ? '0.7' : '1';
+    }
+    if (track) track.style.background = isStopped ? '#ef4444' : '#cbd5e1';
+    if (knob) knob.style.right = isStopped ? '3px' : '23px';
   }
 
   async saveServiceControlToFirebase(btn) {
