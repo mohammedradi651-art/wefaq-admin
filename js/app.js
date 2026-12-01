@@ -4052,17 +4052,17 @@ class AppController {
     if (!pageContent) return;
 
     pageContent.innerHTML = `
-      <div class="page-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+      <div class="page-header">
         <div>
-          <h1 class="page-title"><i class="fa-solid fa-shield-halved" style="color:#ef4444; margin-left:8px;"></i>إدارة وإيقاف الخدمات (وضع الصيانة)</h1>
-          <p class="page-subtitle">تحكم كامل بإيقاف خدمات محددة أو إيقاف جميع خدمات التطبيق مؤقتاً بـ 0 قراءات إضافية (مستند واحد: Lineage/app_config)</p>
+          <h2 class="page-title"><i class="fa-solid fa-shield-halved" style="color:#ef4444;"></i> إدارة وإيقاف الخدمات</h2>
+          <p class="page-subtitle">تحكم كامل بإيقاف خدمات محددة أو إيقاف جميع خدمات التطبيق مؤقتاً للصيانة بـ 0 قراءات إضافية</p>
         </div>
-        <button class="btn-primary" id="saveServiceControlBtn" onclick="app.saveServiceControlToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:10px 24px; font-weight:700; border-radius:8px; box-shadow:0 4px 14px rgba(178,4,67,0.3);">
+        <button class="btn-primary" id="saveServiceControlBtn" onclick="app.saveServiceControlToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:10px 22px; border-radius:10px; font-weight:800; box-shadow:0 4px 14px rgba(178,4,67,0.28);">
           <i class="fa-solid fa-floppy-disk"></i> حفظ التعديلات
         </button>
       </div>
       <div id="serviceControlContainer" style="margin-top:16px;">
-        <div class="card" style="padding:36px; text-align:center;">
+        <div class="finance-card" style="padding:36px; text-align:center; border-radius:16px;">
           <i class="fa-solid fa-spinner fa-spin" style="font-size:26px; color:#B20443;"></i>
           <p style="margin-top:10px; color:var(--text-muted); font-weight:700;">جاري تحميل حالة الخدمات من Firebase...</p>
         </div>
@@ -4082,49 +4082,54 @@ class AppController {
       if (!container) return;
 
       container.innerHTML = `
-        <div class="card" style="padding:18px 20px; margin-bottom:18px; border:2px solid ${allDisabled ? '#ef4444' : '#e2e8f0'}; background:${allDisabled ? 'rgba(239,68,68,0.05)' : 'var(--bg-card)'};">
+        <div class="finance-card" style="padding:20px; border-radius:16px; margin-bottom:18px; border:2px solid ${allDisabled ? '#ef4444' : 'var(--border-color)'};">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px;">
-            <div>
-              <div style="display:flex; align-items:center; gap:8px;">
-                <i class="fa-solid fa-power-off" style="color:#ef4444; font-size:18px;"></i>
-                <strong style="font-size:16px; color:var(--text-main);">إيقاف جميع خدمات التطبيق بالكامل (صيانة شاملة)</strong>
+            <div style="display:flex; align-items:center; gap:12px;">
+              <div style="width:44px; height:44px; border-radius:12px; background:rgba(239,68,68,0.12); color:#ef4444; display:flex; align-items:center; justify-content:center; font-size:20px;">
+                <i class="fa-solid fa-power-off"></i>
               </div>
-              <p style="margin:6px 0 0; font-size:12.5px; color:var(--text-muted);">عند التفعيل، تتوقف جميع عمليات الشحن والسداد والتحويل والتغذية والألعاب فوراً في التطبيق مع إظهار رسالة الصيانة للعملاء.</p>
+              <div>
+                <strong style="font-size:15.5px; color:var(--text-main); display:block;">إيقاف جميع خدمات التطبيق بالكامل (وضع الصيانة الشامل)</strong>
+                <span style="font-size:12.5px; color:var(--text-muted);">عند التفعيل تتوقف جميع عمليات الشحن والسداد والتحويل والتغذية والألعاب فوراً للعملاء.</span>
+              </div>
             </div>
-            <label style="display:flex; align-items:center; gap:10px; cursor:pointer; padding:10px 16px; border-radius:12px; background:${allDisabled ? '#fee2e2' : '#f1f5f9'}; border:1px solid ${allDisabled ? '#fca5a5' : '#cbd5e1'}; font-weight:800; color:${allDisabled ? '#dc2626' : '#334155'};">
-              <input type="checkbox" id="allServicesDisabledToggle" ${allDisabled ? 'checked' : ''} onchange="app.toggleAllServicesControl(this.checked)" style="width:18px; height:18px; accent-color:#dc2626;" />
+            <label style="display:flex; align-items:center; gap:10px; cursor:pointer; padding:10px 16px; border-radius:12px; background:${allDisabled ? 'rgba(239,68,68,0.12)' : 'var(--bg-body)'}; border:1px solid ${allDisabled ? '#ef4444' : 'var(--border-color)'}; font-weight:800; color:${allDisabled ? '#ef4444' : 'var(--text-main)'};">
+              <input type="checkbox" id="allServicesDisabledToggle" ${allDisabled ? 'checked' : ''} onchange="app.toggleAllServicesControl(this.checked)" style="width:18px; height:18px; accent-color:#ef4444;" />
               <span id="allServicesDisabledLabel">${allDisabled ? 'جميع الخدمات متوقفة حالياً' : 'تفعيل الإيقاف الشامل'}</span>
             </label>
           </div>
-          <div style="margin-top:14px;">
-            <label style="display:block; font-size:12.5px; font-weight:800; color:var(--text-main); margin-bottom:6px;">رسالة الصيانة التي تظهر للمستخدم:</label>
-            <input type="text" id="maintenanceMessageInput" value="${maintenanceMsg.replace(/"/g, '&quot;')}" style="width:100%; padding:10px 14px; border:1px solid var(--border-color); border-radius:10px; font-family:inherit; font-size:13.5px;" placeholder="الخدمة متوقفة مؤقتاً للصيانة، يرجى المحاولة لاحقاً." />
+          <div style="margin-top:16px;">
+            <label style="display:block; font-size:12.5px; font-weight:800; color:var(--text-main); margin-bottom:6px;">رسالة الصيانة التي تظهر للمستخدم في التطبيق:</label>
+            <input type="text" id="maintenanceMessageInput" value="${maintenanceMsg.replace(/"/g, '&quot;')}" style="width:100%; padding:11px 14px; border:1px solid var(--border-color); border-radius:10px; background:var(--bg-body); color:var(--text-main); font-family:inherit; font-size:13.5px;" placeholder="الخدمة متوقفة مؤقتاً للصيانة، يرجى المحاولة لاحقاً." />
           </div>
         </div>
 
         ${groups.map(groupName => {
           const groupItems = services.filter(s => s.group === groupName);
           return `
-            <div class="card" style="padding:18px 20px; margin-bottom:16px;">
-              <h3 style="margin:0 0 14px; font-size:15px; font-weight:800; color:var(--text-main);">${groupName}</h3>
-              <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:12px;">
+            <div class="finance-card" style="padding:20px; border-radius:16px; margin-bottom:18px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--border-color);">
+                <h3 style="margin:0; font-size:15.5px; font-weight:900; color:var(--text-main);">${groupName}</h3>
+                <span style="font-size:12px; font-weight:700; color:var(--text-muted);">${groupItems.length} خدمات</span>
+              </div>
+              <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(270px, 1fr)); gap:12px;">
                 ${groupItems.map(item => {
                   const isStopped = disabledMap[item.key] === true;
                   return `
-                    <div id="svc_card_${item.key}" style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 14px; border-radius:12px; border:1.5px solid ${isStopped ? '#fca5a5' : '#e2e8f0'}; background:${isStopped ? '#fff1f2' : '#f8fafc'};">
+                    <div id="svc_card_${item.key}" style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 14px; border-radius:12px; border:1.5px solid ${isStopped ? '#ef4444' : 'var(--border-color)'}; background:${isStopped ? 'rgba(239,68,68,0.06)' : 'var(--bg-body)'}; transition:all 0.2s ease;">
                       <div style="display:flex; align-items:center; gap:10px;">
-                        <div style="width:36px; height:36px; border-radius:10px; background:${item.color}18; color:${item.color}; display:flex; align-items:center; justify-content:center; font-size:15px;">
+                        <div style="width:38px; height:38px; border-radius:10px; background:${item.color}1a; color:${item.color}; display:flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0;">
                           <i class="fa-solid ${item.icon}"></i>
                         </div>
                         <div>
-                          <div style="font-size:13.5px; font-weight:800; color:#0f172a;">${item.label}</div>
-                          <div id="svc_status_${item.key}" style="font-size:11.5px; font-weight:700; color:${isStopped ? '#dc2626' : '#16a34a'};">
+                          <div style="font-size:13.5px; font-weight:800; color:var(--text-main);">${item.label}</div>
+                          <div id="svc_status_${item.key}" style="font-size:11.5px; font-weight:700; color:${isStopped ? '#ef4444' : '#16a34a'}; margin-top:2px;">
                             ${isStopped ? 'متوقفة للصيانة' : 'تعمل بشكل طبيعي'}
                           </div>
                         </div>
                       </div>
-                      <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:12px; font-weight:800; color:#dc2626;">
-                        <input type="checkbox" class="svc-stop-checkbox" data-key="${item.key}" id="svc_stop_${item.key}" ${isStopped ? 'checked' : ''} onchange="app.updateServiceControlCardStyle('${item.key}', this.checked)" style="width:17px; height:17px; accent-color:#dc2626;" />
+                      <label style="display:flex; align-items:center; gap:6px; cursor:pointer; padding:6px 10px; border-radius:8px; background:${isStopped ? 'rgba(239,68,68,0.12)' : 'transparent'}; font-size:12px; font-weight:800; color:#ef4444; flex-shrink:0;">
+                        <input type="checkbox" class="svc-stop-checkbox" data-key="${item.key}" id="svc_stop_${item.key}" ${isStopped ? 'checked' : ''} onchange="app.updateServiceControlCardStyle('${item.key}', this.checked)" style="width:17px; height:17px; accent-color:#ef4444;" />
                         إيقاف
                       </label>
                     </div>
@@ -4138,7 +4143,7 @@ class AppController {
     } catch (err) {
       const container = document.getElementById('serviceControlContainer');
       if (container) {
-        container.innerHTML = `<div class="card" style="padding:24px; color:#dc2626; text-align:center; font-weight:700;">تعذر تحميل الإعدادات: ${err.message || err}</div>`;
+        container.innerHTML = `<div class="finance-card" style="padding:24px; color:#ef4444; text-align:center; font-weight:700; border-radius:16px;">تعذر تحميل الإعدادات: ${err.message || err}</div>`;
       }
     }
   }
@@ -4154,11 +4159,11 @@ class AppController {
     const card = document.getElementById(`svc_card_${key}`);
     const status = document.getElementById(`svc_status_${key}`);
     if (card) {
-      card.style.borderColor = isStopped ? '#fca5a5' : '#e2e8f0';
-      card.style.background = isStopped ? '#fff1f2' : '#f8fafc';
+      card.style.borderColor = isStopped ? '#ef4444' : 'var(--border-color)';
+      card.style.background = isStopped ? 'rgba(239,68,68,0.06)' : 'var(--bg-body)';
     }
     if (status) {
-      status.style.color = isStopped ? '#dc2626' : '#16a34a';
+      status.style.color = isStopped ? '#ef4444' : '#16a34a';
       status.textContent = isStopped ? 'متوقفة للصيانة' : 'تعمل بشكل طبيعي';
     }
   }
