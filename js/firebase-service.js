@@ -3311,7 +3311,10 @@ class FirebaseService {
     try {
       await fetch('https://alqahoum2.vercel.app/api/sms-gateway', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-session': window.authManager?.getSessionToken?.() || ''
+        },
         body: JSON.stringify({ action: 'refresh_cache' })
       });
     } catch (_) {}
@@ -3323,7 +3326,10 @@ class FirebaseService {
     try {
       const res = await fetch('https://alqahoum2.vercel.app/api/sms-gateway', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-session': window.authManager?.getSessionToken?.() || ''
+        },
         body: JSON.stringify({ templateKey, phone, vars, customMessage })
       });
       return res.ok;
