@@ -12,6 +12,33 @@ class FirebaseService {
     this._summaryLoaded = false;
   }
 
+  async _authFetch(url, options = {}) {
+    const urlStr = String(url || '');
+    if (urlStr.includes('firestore.googleapis.com')) {
+      const hasAuth =
+        options?.headers &&
+        (options.headers.Authorization || options.headers.authorization);
+      const sessionToken = window.authManager?.getSessionToken?.() || '';
+      if (!hasAuth && sessionToken) {
+        try {
+          const token = await this.getGoogleAccessToken(
+            'https://www.googleapis.com/auth/datastore'
+          );
+          if (token) {
+            options = {
+              ...options,
+              headers: {
+                ...(options.headers || {}),
+                Authorization: `Bearer ${token}`,
+              },
+            };
+          }
+        } catch (_) {}
+      }
+    }
+    return fetch(url, options);
+  }
+
   _generateRandomOpId(extraIds = []) {
     const used = new Set(Array.isArray(extraIds) ? extraIds.map(String) : []);
     try {
@@ -95,7 +122,7 @@ class FirebaseService {
 
     try {
       const url = `${this.baseUrl}/users?key=${this.apiKey}`;
-      const response = await fetch(url);
+      const response = await this._authFetch(url);
       if (!response.ok) {
         throw new Error(`HTTP Error ${response.status}`);
       }
@@ -206,7 +233,7 @@ class FirebaseService {
   async appendTransactionToHistory(uid, newRecord) {
     try {
       const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
-      const res = await fetch(historyUrl);
+      const res = await this._authFetch(historyUrl);
       let list = [];
       if (res.ok) {
         const json = await res.json();
@@ -253,7 +280,7 @@ class FirebaseService {
           list: this._toFirestoreValue(list)
         }
       });
-      await fetch(historyUrl, {
+      await this._authFetch(historyUrl, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: payload
@@ -348,7 +375,7 @@ class FirebaseService {
       let liveCustomer = customer ? { ...customer } : { id: uid, uid: uid, name: 'عميل', balance: 0 };
       try {
         const userUrl = `${this.baseUrl}/users/${uid}?key=${this.apiKey}`;
-        const userRes = await fetch(userUrl);
+        const userRes = await this._authFetch(userUrl);
         if (userRes.ok) {
           const userDoc = await userRes.json();
           const uf = userDoc.fields || {};
@@ -368,7 +395,7 @@ class FirebaseService {
       // 2. القراءة السريعة والموفرة من المستند الموحد users/{uid}/transactions/history
       try {
         const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
-        const hRes = await fetch(historyUrl);
+        const hRes = await this._authFetch(historyUrl);
         if (hRes.ok) {
           const hData = await hRes.json();
           const rawItems = hData.fields?.list?.arrayValue?.values || [];
@@ -394,7 +421,7 @@ class FirebaseService {
           pageCount++;
           let txUrl = `${this.baseUrl}/users/${uid}/transactions?pageSize=300&key=${this.apiKey}`;
           if (pageToken) txUrl += `&pageToken=${encodeURIComponent(pageToken)}`;
-          const txRes = await fetch(txUrl);
+          const txRes = await this._authFetch(txUrl);
           if (!txRes.ok) break;
 
           const txData = await txRes.json();
@@ -494,7 +521,7 @@ class FirebaseService {
   async fetchTransactions(customers = []) {
     try {
       const url = `${this.baseUrl}:runQuery?key=${this.apiKey}`;
-      const response = await fetch(url, {
+      const response = await this._authFetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -696,7 +723,7 @@ class FirebaseService {
         }
       };
 
-      const res = await fetch(url, {
+      const res = await this._authFetch(url, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -717,7 +744,7 @@ class FirebaseService {
     try {
       // 1. محاولة جلب المستند الموحد banks/all_banks
       const singleDocUrl = `${this.baseUrl}/banks/all_banks?key=${this.apiKey}`;
-      const response = await fetch(singleDocUrl);
+      const response = await this._authFetch(singleDocUrl);
       if (response.ok) {
         const data = await response.json();
         const rawValues = data.fields?.banksList?.arrayValue?.values || [];
@@ -729,7 +756,7 @@ class FirebaseService {
 
       // 2. إذا لم يكن المستند الموحد موجوداً، نجلب الوثائق القديمة من كولكشن banks ونقوم بترحيلها لمستند واحد
       const legacyUrl = `${this.baseUrl}/banks?key=${this.apiKey}`;
-      const legRes = await fetch(legacyUrl);
+      const legRes = await this._authFetch(legacyUrl);
       if (legRes.ok) {
         const data = await legRes.json();
         const docs = (data.documents || []).filter(doc => !doc.name.endsWith('/all_banks'));
@@ -886,7 +913,7 @@ class FirebaseService {
   async fetchBroadcastNotifications() {
     try {
       const url = `${this.baseUrl}/app_notifications/broadcast?key=${this.apiKey}`;
-      const res = await fetch(url);
+      const res = await this._authFetch(url);
       if (!res.ok) return { current: null, announcements: [] };
       const data = await res.json();
       const f = data.fields || {};
@@ -1041,7 +1068,7 @@ class FirebaseService {
       }
     };
 
-    const res = await fetch(sendUrl, {
+    const res = await this._authFetch(sendUrl, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${token}`,
@@ -1083,7 +1110,7 @@ class FirebaseService {
 
     if (!targetToken) {
       try {
-        const userRes = await fetch(`${this.baseUrl}/users/${uid}?key=${this.apiKey}`);
+        const userRes = await this._authFetch(`${this.baseUrl}/users/${uid}?key=${this.apiKey}`);
         if (userRes.ok) {
           const userDoc = await userRes.json();
           targetToken = String(userDoc.fields?.fcmToken?.stringValue || '').trim();
@@ -1169,7 +1196,7 @@ class FirebaseService {
     };
 
     const url = `${this.baseUrl}/app_notifications/broadcast?key=${this.apiKey}`;
-    const res = await fetch(url, {
+    const res = await this._authFetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1223,7 +1250,7 @@ class FirebaseService {
     };
 
     const url = `${this.baseUrl}/app_notifications/broadcast?key=${this.apiKey}`;
-    const res = await fetch(url, {
+    const res = await this._authFetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1256,7 +1283,7 @@ class FirebaseService {
     };
 
     const url = `${this.baseUrl}/app_notifications/broadcast?key=${this.apiKey}`;
-    const res = await fetch(url, {
+    const res = await this._authFetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1334,7 +1361,7 @@ class FirebaseService {
     const patchUrl = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`;
 
     // 1. تحديث الرصيد مباشرة في فايربيس
-    const patchRes = await fetch(patchUrl, {
+    const patchRes = await this._authFetch(patchUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1496,7 +1523,7 @@ class FirebaseService {
     const patchUrl = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`;
 
     // 1. تحديث الرصيد مباشرة في فايربيس
-    const patchRes = await fetch(patchUrl, {
+    const patchRes = await this._authFetch(patchUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1634,7 +1661,7 @@ class FirebaseService {
       const url = `${this.baseUrl}/users/${uid}/notifications/${uid}?key=${this.apiKey}`;
       let list = [];
       try {
-        const res = await fetch(url);
+        const res = await this._authFetch(url);
         if (res.ok) {
           const doc = await res.json();
           const rawItems = doc.fields?.notifications?.arrayValue?.values || [];
@@ -1662,7 +1689,7 @@ class FirebaseService {
 
       const unreadCount = list.filter(n => !n.isRead).length;
 
-      await fetch(url, {
+      await this._authFetch(url, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1711,7 +1738,7 @@ class FirebaseService {
     let colPageToken = '';
     do {
       const colBody = colPageToken ? { pageToken: colPageToken } : {};
-      const colRes = await fetch(`https://firestore.googleapis.com/v1/${docName}:listCollectionIds`, {
+      const colRes = await this._authFetch(`https://firestore.googleapis.com/v1/${docName}:listCollectionIds`, {
         method: 'POST',
         headers,
         body: JSON.stringify(colBody)
@@ -1725,7 +1752,7 @@ class FirebaseService {
         do {
           let listUrl = `https://firestore.googleapis.com/v1/${docName}/${encodeURIComponent(colId)}?pageSize=300`;
           if (docPageToken) listUrl += `&pageToken=${encodeURIComponent(docPageToken)}`;
-          const listRes = await fetch(listUrl, { headers: { 'Authorization': `Bearer ${adminToken}` } });
+          const listRes = await this._authFetch(listUrl, { headers: { 'Authorization': `Bearer ${adminToken}` } });
           if (!listRes.ok) break;
           const listData = await listRes.json().catch(() => ({}));
           for (const childDoc of (listData.documents || [])) {
@@ -1739,7 +1766,7 @@ class FirebaseService {
     } while (colPageToken);
 
     // 2. حذف المستند نفسه
-    const delRes = await fetch(`https://firestore.googleapis.com/v1/${docName}`, {
+    const delRes = await this._authFetch(`https://firestore.googleapis.com/v1/${docName}`, {
       method: 'DELETE',
       headers: { 'Authorization': `Bearer ${adminToken}` }
     });
@@ -1784,7 +1811,7 @@ class FirebaseService {
     if (candidatePhones.length > 0) lookupPayloads.push({ phoneNumber: candidatePhones });
 
     for (const payload of lookupPayloads) {
-      const lookupRes = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${this.projectId}/accounts:lookup`, {
+      const lookupRes = await this._authFetch(`https://identitytoolkit.googleapis.com/v1/projects/${this.projectId}/accounts:lookup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` },
         body: JSON.stringify(payload)
@@ -1804,7 +1831,7 @@ class FirebaseService {
       let offset = 0;
       const limit = 500;
       while (true) {
-        const queryRes = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${this.projectId}/accounts:query`, {
+        const queryRes = await this._authFetch(`https://identitytoolkit.googleapis.com/v1/projects/${this.projectId}/accounts:query`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` },
           body: JSON.stringify({ returnUserInfo: true, limit: String(limit), offset: String(offset) })
@@ -1845,7 +1872,7 @@ class FirebaseService {
     const deleteByLocalId = async (targetId) => {
       const id = String(targetId || '').trim();
       if (!id || deletedIds.has(id)) return false;
-      const res = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${this.projectId}/accounts:delete`, {
+      const res = await this._authFetch(`https://identitytoolkit.googleapis.com/v1/projects/${this.projectId}/accounts:delete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` },
         body: JSON.stringify({ localId: id })
@@ -1884,11 +1911,11 @@ class FirebaseService {
     const releaseName = `projects/${this.projectId}/releases/cloud.firestore`;
 
     try {
-      const relRes = await fetch(`https://firebaserules.googleapis.com/v1/${releaseName}`, { headers: { 'Authorization': `Bearer ${adminToken}` } });
+      const relRes = await this._authFetch(`https://firebaserules.googleapis.com/v1/${releaseName}`, { headers: { 'Authorization': `Bearer ${adminToken}` } });
       if (relRes.ok) {
         const relData = await relRes.json().catch(() => ({}));
         if (relData.rulesetName) {
-          const rsRes = await fetch(`https://firebaserules.googleapis.com/v1/${relData.rulesetName}`, { headers: { 'Authorization': `Bearer ${adminToken}` } });
+          const rsRes = await this._authFetch(`https://firebaserules.googleapis.com/v1/${relData.rulesetName}`, { headers: { 'Authorization': `Bearer ${adminToken}` } });
           if (rsRes.ok) {
             const rsData = await rsRes.json().catch(() => ({}));
             const currentContent = rsData.source?.files?.[0]?.content || '';
@@ -1937,7 +1964,7 @@ class FirebaseService {
         "}"
       ].join('\n');
 
-      const createRes = await fetch(`https://firebaserules.googleapis.com/v1/projects/${this.projectId}/rulesets`, {
+      const createRes = await this._authFetch(`https://firebaserules.googleapis.com/v1/projects/${this.projectId}/rulesets`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -1950,7 +1977,7 @@ class FirebaseService {
       }
       const created = await createRes.json();
 
-      const patchRelRes = await fetch(`https://firebaserules.googleapis.com/v1/${releaseName}`, {
+      const patchRelRes = await this._authFetch(`https://firebaserules.googleapis.com/v1/${releaseName}`, {
         method: 'PATCH',
         headers,
         body: JSON.stringify({
@@ -1997,7 +2024,7 @@ class FirebaseService {
     for (const targetId of authIds) {
       const payload = { localId: targetId, disableUser: isSuspend };
       if (isSuspend) payload.validSince = nowEpochSec;
-      const updRes = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${this.projectId}/accounts:update`, {
+      const updRes = await this._authFetch(`https://identitytoolkit.googleapis.com/v1/projects/${this.projectId}/accounts:update`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` },
         body: JSON.stringify(payload)
@@ -2011,7 +2038,7 @@ class FirebaseService {
 
     // 3. تحديث حالة العميل في مستند فايرستور بتوكن Admin (يتجاوز Security Rules لضمان التوقيف والتفعيل)
     const patchUrl = `https://firestore.googleapis.com/v1/projects/${this.projectId}/databases/(default)/documents/users/${uid}?updateMask.fieldPaths=status&updateMask.fieldPaths=isSuspended&updateMask.fieldPaths=suspendedAt`;
-    const patchRes = await fetch(patchUrl, {
+    const patchRes = await this._authFetch(patchUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` },
       body: JSON.stringify({
@@ -2129,7 +2156,7 @@ class FirebaseService {
   async fetchAppConfig() {
     try {
       const url = `${this.baseUrl}/Lineage/app_config?key=${this.apiKey}`;
-      const res = await fetch(url);
+      const res = await this._authFetch(url);
       if (!res.ok) {
         throw new Error(`تعذر جلب إعدادات التطبيق من فايربيس (كود ${res.status})`);
       }
@@ -2156,7 +2183,7 @@ class FirebaseService {
       for (const k of Object.keys(config)) {
         fields[k] = this._toFirestoreValue(config[k]);
       }
-      const res = await fetch(url, {
+      const res = await this._authFetch(url, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fields })
@@ -2187,7 +2214,7 @@ class FirebaseService {
       for (const k of keys) {
         fields[k] = this._toFirestoreValue(partialConfig[k]);
       }
-      const res = await fetch(url, {
+      const res = await this._authFetch(url, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fields })
@@ -2279,7 +2306,7 @@ class FirebaseService {
     ];
     try {
       const url = `${this.baseUrl}/settings/advanced_commissions?key=${this.apiKey}`;
-      const res = await fetch(url);
+      const res = await this._authFetch(url);
       if (res.status === 404) {
         await this.saveAdvancedCommissionsConfig(defaultRates).catch(() => {});
         return defaultRates;
@@ -2310,7 +2337,7 @@ class FirebaseService {
       rates: this._toFirestoreValue(cleanRates),
       updatedAt: this._toFirestoreValue(this._yemenIso())
     };
-    const res = await fetch(url, {
+    const res = await this._authFetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields })
@@ -2371,7 +2398,7 @@ class FirebaseService {
 
   async _fetchUserHistoryList(uid) {
     const url = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
-    const res = await fetch(url);
+    const res = await this._authFetch(url);
     if (!res.ok) return [];
     const data = await res.json();
     const list = this._fromFirestoreValue(data.fields?.list);
@@ -2454,7 +2481,7 @@ class FirebaseService {
 
   async approveCustomerMonthlyCommission(uid, monthYm, summary, fcmToken = '') {
     const userUrl = `${this.baseUrl}/users/${uid}?key=${this.apiKey}`;
-    const userRes = await fetch(userUrl);
+    const userRes = await this._authFetch(userUrl);
     if (!userRes.ok) throw new Error('تعذر جلب بيانات العميل');
     const userData = await userRes.json();
     const f = userData.fields || {};
@@ -2463,7 +2490,7 @@ class FirebaseService {
     // 1. قراءة سجل الموافقات من users/{uid}/commissions/monthly
     const commDocUrl = `${this.baseUrl}/users/${uid}/commissions/monthly?key=${this.apiKey}`;
     let existing = [];
-    const commRes = await fetch(commDocUrl);
+    const commRes = await this._authFetch(commDocUrl);
     if (commRes.ok) {
       const commData = await commRes.json();
       const rawList = this._fromFirestoreValue(commData.fields?.list);
@@ -2491,7 +2518,7 @@ class FirebaseService {
     const newBal = Math.round((curBal + commissionAmt) * 10000) / 10000;
 
     // 2. حفظ في users/{uid}/commissions/monthly
-    const saveCommRes = await fetch(commDocUrl, {
+    const saveCommRes = await this._authFetch(commDocUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2508,7 +2535,7 @@ class FirebaseService {
 
     // 3. تحديث الرصيد في users/{uid}
     const patchUrl = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`;
-    const patchRes = await fetch(patchUrl, {
+    const patchRes = await this._authFetch(patchUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2596,7 +2623,7 @@ class FirebaseService {
       ? new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 23)
       : '';
     const url = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=agentEnabled&updateMask.fieldPaths=agentActivatedAt&key=${this.apiKey}`;
-    const res = await fetch(url, {
+    const res = await this._authFetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2656,8 +2683,8 @@ class FirebaseService {
 
   async fetchCustomerFullCommissionDetails(uid, rates) {
     const [userRes, commRes] = await Promise.all([
-      fetch(`${this.baseUrl}/users/${uid}?key=${this.apiKey}`),
-      fetch(`${this.baseUrl}/users/${uid}/commissions/monthly?key=${this.apiKey}`)
+      this._authFetch(`${this.baseUrl}/users/${uid}?key=${this.apiKey}`),
+      this._authFetch(`${this.baseUrl}/users/${uid}/commissions/monthly?key=${this.apiKey}`)
     ]);
     let agentEnabled = false;
     let agentActivatedAt = '';
@@ -2746,7 +2773,7 @@ class FirebaseService {
   async fetchFinanceSummary() {
     try {
       const url = `${this.baseUrl}/finance_summary/summary?key=${this.apiKey}`;
-      const res = await fetch(url);
+      const res = await this._authFetch(url);
       if (res.status === 404) {
         return { exists: false };
       }
@@ -2833,7 +2860,7 @@ class FirebaseService {
         }
       };
 
-      const res = await fetch(url, {
+      const res = await this._authFetch(url, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -2866,7 +2893,7 @@ class FirebaseService {
   async _syncDepositRequestDoc(uid, opId, newStatus = null) {
     try {
       const reqUrl = `${this.baseUrl}/users/${uid}/deposit_requests/requests?key=${this.apiKey}`;
-      const res = await fetch(reqUrl);
+      const res = await this._authFetch(reqUrl);
       if (!res.ok) return null;
       const doc = await res.json();
       const rawReqs = doc.fields?.requests?.arrayValue?.values || [];
@@ -2882,7 +2909,7 @@ class FirebaseService {
           status: newStatus,
           updatedAt: new Date().toISOString()
         };
-        await fetch(reqUrl, {
+        await this._authFetch(reqUrl, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2964,7 +2991,7 @@ class FirebaseService {
 
     // 1. جلب بيانات العميل الحية من فايربيس
     const userUrl = `${this.baseUrl}/users/${uid}?key=${this.apiKey}`;
-    const userRes = await fetch(userUrl);
+    const userRes = await this._authFetch(userUrl);
     if (!userRes.ok) throw new Error(`تعذر جلب بيانات العميل (${userRes.status})`);
     const userDoc = await userRes.json();
     const uf = userDoc.fields || {};
@@ -2972,7 +2999,7 @@ class FirebaseService {
 
     // 2. جلب مستند history
     const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
-    const hRes = await fetch(historyUrl);
+    const hRes = await this._authFetch(historyUrl);
     if (!hRes.ok) throw new Error(`تعذر جلب سجل العمليات (${hRes.status})`);
     const hJson = await hRes.json();
     const rawValues = hJson.fields?.list?.arrayValue?.values || [];
@@ -2992,7 +3019,7 @@ class FirebaseService {
     const newBalance = currentBalance + amount;
 
     // 3. تحديث رصيد العميل في فايربيس
-    const patchUserRes = await fetch(`${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`, {
+    const patchUserRes = await this._authFetch(`${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields: { balance: { doubleValue: newBalance } } })
@@ -3008,7 +3035,7 @@ class FirebaseService {
       pb: currentBalance,
       nb: newBalance
     };
-    const patchHistRes = await fetch(historyUrl, {
+    const patchHistRes = await this._authFetch(historyUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3101,7 +3128,7 @@ class FirebaseService {
     if (!uid || !opId) throw new Error('بيانات الطلب غير مكتملة.');
 
     const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
-    const hRes = await fetch(historyUrl);
+    const hRes = await this._authFetch(historyUrl);
     if (!hRes.ok) throw new Error(`تعذر جلب سجل العمليات (${hRes.status})`);
     const hJson = await hRes.json();
     const rawValues = hJson.fields?.list?.arrayValue?.values || [];
@@ -3124,7 +3151,7 @@ class FirebaseService {
       readiness: 'ملغي'
     };
 
-    const patchHistRes = await fetch(historyUrl, {
+    const patchHistRes = await this._authFetch(historyUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3156,7 +3183,7 @@ class FirebaseService {
     const userUrl = `${this.baseUrl}/users/${uid}?key=${this.apiKey}`;
     const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
 
-    const [uRes, hRes] = await Promise.all([fetch(userUrl), fetch(historyUrl)]);
+    const [uRes, hRes] = await Promise.all([this._authFetch(userUrl), this._authFetch(historyUrl)]);
     if (!uRes.ok) throw new Error(`تعذر جلب بيانات العميل (${uRes.status})`);
     if (!hRes.ok) throw new Error(`تعذر جلب سجل العمليات (${hRes.status})`);
 
@@ -3217,7 +3244,7 @@ class FirebaseService {
     };
 
     if (balanceDelta !== 0) {
-      const patchUserRes = await fetch(`${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`, {
+      const patchUserRes = await this._authFetch(`${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -3229,7 +3256,7 @@ class FirebaseService {
       if (!patchUserRes.ok) throw new Error(`فشل تحديث رصيد العميل (${patchUserRes.status})`);
     }
 
-    const patchHistRes = await fetch(historyUrl, {
+    const patchHistRes = await this._authFetch(historyUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3283,7 +3310,7 @@ class FirebaseService {
   async fetchSmsTemplates() {
     const url = `${this.baseUrl}/app_config/sms_templates?key=${this.apiKey}`;
     try {
-      const res = await fetch(url);
+      const res = await this._authFetch(url);
       if (res.ok) {
         const doc = await res.json();
         const parsed = this._fromFirestoreValue(doc.fields?.templates);
@@ -3295,7 +3322,7 @@ class FirebaseService {
 
   async saveSmsTemplates(templates) {
     const url = `${this.baseUrl}/app_config/sms_templates?key=${this.apiKey}`;
-    const res = await fetch(url, {
+    const res = await this._authFetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3309,7 +3336,7 @@ class FirebaseService {
       throw new Error(`فشل حفظ قوالب الرسائل (${res.status})`);
     }
     try {
-      await fetch('https://alqahoum2.vercel.app/api/sms-gateway', {
+      await this._authFetch('https://alqahoum2.vercel.app/api/sms-gateway', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -3324,7 +3351,7 @@ class FirebaseService {
   async sendSmsGateway({ templateKey, phone, vars = {}, customMessage = '' }) {
     if (!phone || String(phone).trim().length < 8) return false;
     try {
-      const res = await fetch('https://alqahoum2.vercel.app/api/sms-gateway', {
+      const res = await this._authFetch('https://alqahoum2.vercel.app/api/sms-gateway', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
