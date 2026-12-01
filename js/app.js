@@ -563,18 +563,20 @@ class AppController {
                 <th>التاريخ والوقت</th>
                 <th>العميل</th>
                 <th>نوع العملية</th>
+                <th>الخدمة</th>
                 <th>المبلغ</th>
                 <th>الرصيد الحالي</th>
                 <th>الحالة</th>
                 <th>البيان / الوجهة</th>
                 <th>رقم العملية</th>
                 <th>رقم الجوال</th>
+                <th>تحديث الحالة</th>
               </tr>
             </thead>
             <tbody id="dashboardRecentTrxBody">
               ${this._recentTrxLoadedOnce
                 ? this.renderStatementTableRows(this.liveRecentTransactions, { showCustomer: true, emptyText: 'لا توجد عمليات مسجلة في فايرستور حالياً' })
-                : '<tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:24px;"><i class="fa-solid fa-spinner fa-spin" style="margin-left:6px;"></i> جاري جلب آخر 10 عمليات من فايرستور...</td></tr>'}
+                : '<tr><td colspan="11" style="text-align:center; color:var(--text-muted); padding:24px;"><i class="fa-solid fa-spinner fa-spin" style="margin-left:6px;"></i> جاري جلب آخر 10 عمليات من فايرستور...</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -601,7 +603,7 @@ class AppController {
   }
 
   renderStatementTableRows(ops = [], { showCustomer = false, customerUid = '', emptyText = 'لا توجد أي حركات مسجلة' } = {}) {
-    const colCount = showCustomer ? 9 : 8;
+    const colCount = showCustomer ? 11 : 10;
     if (!ops || ops.length === 0) {
       return `<tr><td colspan="${colCount}" style="text-align:center; color:var(--text-muted); padding:28px;">${this.escapeHtml(emptyText)}</td></tr>`;
     }
@@ -610,6 +612,7 @@ class AppController {
       const isDebit = op.direction === 'debit' || op.type === 'customer_withdraw';
       const opId = String(op.id || op.trxId || '').replace(/'/g, "\\'");
       const opUid = String(op.customerId || customerUid || '').replace(/'/g, "\\'");
+      const serviceLabel = String(op.network || op.category || op.typeName || '—').trim() || '—';
 
       let amountColor = 'var(--text-muted)';
       let amountPrefix = '';
@@ -627,17 +630,47 @@ class AppController {
       } else if (statusKey === 'cancelled') {
         statusHtml = '<span style="color:var(--text-muted); font-weight:700;">ملغاة</span>';
       } else if (statusKey === 'pending') {
-        statusHtml = `
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <span style="color:#f59e0b; font-weight:700;">قيد الانتظار</span>
-            <button class="btn-bank-action" style="color:#10b981; border-color:rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); padding:3px 8px; font-size:11px;" onclick="app.approvePendingDeposit('${opUid}', '${opId}')">
-              موافق
+        statusHtml = '<span style="color:#f59e0b; font-weight:700;">قيد الانتظار</span>';
+      }
+
+      const isPendingDeposit = statusKey === 'pending' && op.type === 'customer_deposit';
+      let actionHtml = '—';
+      if (opId && opUid) {
+        if (isPendingDeposit) {
+          actionHtml = `
+            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+              <button class="btn-bank-action" style="color:#10b981; border-color:rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); padding:3px 8px; font-size:11px;" onclick="app.approvePendingDeposit('${opUid}', '${opId}')">
+                موافق
+              </button>
+              <button class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.4); background:rgba(239,68,68,0.08); padding:3px 8px; font-size:11px;" onclick="app.rejectPendingDeposit('${opUid}', '${opId}')">
+                إلغاء
+              </button>
+            </div>
+          `;
+        } else if (statusKey === 'pending') {
+          actionHtml = `
+            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+              <button class="btn-bank-action" style="color:#10b981; border-color:rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); padding:3px 8px; font-size:11px;" onclick="app.updateTransactionStatusFromUI('${opUid}', '${opId}', 'completed')">
+                ناجحة
+              </button>
+              <button class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.4); background:rgba(239,68,68,0.08); padding:3px 8px; font-size:11px;" onclick="app.updateTransactionStatusFromUI('${opUid}', '${opId}', 'failed')">
+                فاشلة
+              </button>
+            </div>
+          `;
+        } else if (statusKey === 'completed') {
+          actionHtml = `
+            <button class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.4); background:rgba(239,68,68,0.08); padding:3px 8px; font-size:11px;" onclick="app.updateTransactionStatusFromUI('${opUid}', '${opId}', 'failed')">
+              تحويل لفاشلة
             </button>
-            <button class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.4); background:rgba(239,68,68,0.08); padding:3px 8px; font-size:11px;" onclick="app.rejectPendingDeposit('${opUid}', '${opId}')">
-              إلغاء
+          `;
+        } else {
+          actionHtml = `
+            <button class="btn-bank-action" style="color:#10b981; border-color:rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); padding:3px 8px; font-size:11px;" onclick="app.updateTransactionStatusFromUI('${opUid}', '${opId}', 'completed')">
+              تحويل لناجحة
             </button>
-          </div>
-        `;
+          `;
+        }
       }
 
       const currentBalVal = Number(op.sourceBalanceAfter !== undefined ? op.sourceBalanceAfter : (op.sourceBalanceBefore || 0));
@@ -649,6 +682,9 @@ class AppController {
           <td style="font-size:11px; white-space:nowrap;">${this.escapeHtml(op.date || '—')}</td>
           ${showCustomer ? `<td style="white-space:nowrap; font-weight:700; color:var(--text-main);">${this.escapeHtml(cleanCustName)}</td>` : ''}
           <td style="white-space:normal; font-weight:700; color:var(--text-main);">${this.escapeHtml(op.typeName || '—')}</td>
+          <td style="white-space:nowrap; font-weight:700; color:#0284c7;">
+            <span style="background:rgba(2,132,199,0.1); padding:3px 8px; border-radius:8px; font-size:11.5px;">${this.escapeHtml(serviceLabel)}</span>
+          </td>
           <td style="font-weight:800; white-space:nowrap; color:${amountColor};">
             ${amountPrefix}${Number(op.amount || 0).toLocaleString()} ريال
           </td>
@@ -657,6 +693,7 @@ class AppController {
           <td style="font-size:11.5px; white-space:normal; word-break:break-word; min-width:200px;">${cleanDest}</td>
           <td style="font-family:monospace; font-size:11px; color:var(--text-muted); white-space:nowrap;">${this.escapeHtml(op.trxId || op.id || '—')}</td>
           <td style="font-family:monospace; font-size:11px; color:var(--text-main); white-space:nowrap;">${this.escapeHtml(op.targetPhone || '—')}</td>
+          <td style="white-space:nowrap;">${actionHtml}</td>
         </tr>
       `;
     }).join('');
@@ -1029,12 +1066,14 @@ class AppController {
             <tr>
               <th>التاريخ والوقت</th>
               <th>نوع العملية</th>
+              <th>الخدمة</th>
               <th>المبلغ</th>
               <th>الرصيد الحالي</th>
               <th>الحالة</th>
               <th>البيان / الوجهة</th>
               <th>رقم العملية</th>
               <th>رقم الجوال</th>
+              <th>تحديث الحالة</th>
             </tr>
           </thead>
           <tbody>
@@ -1086,6 +1125,40 @@ class AppController {
       }
     } catch (err) {
       window.showToast(err.message || 'تعذر إلغاء الطلب', 'error');
+    }
+  }
+
+  async updateTransactionStatusFromUI(uid, opId, targetStatus) {
+    const isCompleted = targetStatus === 'completed';
+    const confirmTitle = isCompleted ? 'تحويل العملية إلى ناجحة' : 'تحويل العملية إلى فاشلة';
+    const confirmMsg = isCompleted
+      ? 'هل تريد تحديث حالة هذه العملية إلى ناجحة؟ سيتم خصم/تسوية المبلغ تلقائياً من رصيد العميل حسب الحالة السابقة.'
+      : 'هل تريد تحديث حالة هذه العملية إلى فاشلة؟ سيتم إرجاع/تسوية المبلغ تلقائياً إلى رصيد العميل.';
+    const ok = await window.showAppConfirm(confirmMsg, confirmTitle, isCompleted ? 'primary' : 'danger');
+    if (!ok) return;
+
+    try {
+      const res = await this.firebase.updateCustomerTransactionStatus(uid, opId, targetStatus);
+      this.liveRecentTransactions = [];
+      this._recentTrxLoadedOnce = false;
+
+      let deltaMsg = '';
+      if (res.balanceDelta > 0) {
+        deltaMsg = ` (تم إرجاع ${Number(res.balanceDelta).toLocaleString()} ريال لرصيد العميل)`;
+      } else if (res.balanceDelta < 0) {
+        deltaMsg = ` (تم خصم ${Math.abs(Number(res.balanceDelta)).toLocaleString()} ريال من رصيد العميل)`;
+      }
+      window.showToast(`تم تحديث الحالة إلى ${isCompleted ? 'ناجحة' : 'فاشلة'}${deltaMsg}.`, 'success');
+
+      const modalOpen = document.getElementById('customerDetailModal')?.classList.contains('active');
+      if (modalOpen) {
+        await this.showCustomerDetails(uid);
+      }
+      if (this.currentView === 'customers' || this.currentView === 'dashboard') {
+        this.navigate(this.currentView);
+      }
+    } catch (err) {
+      window.showToast(err.message || 'تعذر تحديث حالة العملية', 'error');
     }
   }
 

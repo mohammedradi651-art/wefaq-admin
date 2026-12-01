@@ -292,7 +292,7 @@ class FirebaseService {
     const typeName = this._normalizeOpTypeName(item.t || item.transactionType || item.operationType || 'عملية');
     const dateStr = item.d || item.date || item.createdAt || '';
     const statusKey = this._normalizeTxStatus(item.s || item.status, item.r || item.readiness);
-    const network = item.net || item.network || item.networkName || '';
+    const network = item.net || item.network || item.networkName || item.op || item.serviceName || '';
     const category = item.cat || item.category || item.className || '';
     const cardNumber = item.card || item.cardNumber || '';
     const targetPhone = item.ph || item.phone || item.targetPhone || item.targetNumber || '';
@@ -417,7 +417,7 @@ class FirebaseService {
             const newBal = Number(f.newBalance?.doubleValue ?? f.newBalance?.integerValue ?? f.newBalance?.stringValue ?? 0);
             const statusKey = this._normalizeTxStatus(f.status?.stringValue, f.readiness?.stringValue);
             const targetPhone = f.targetPhone?.stringValue || f.recipientPhoneNumber?.stringValue || f.phone?.stringValue || '';
-            const networkName = f.networkName?.stringValue || f.network?.stringValue || '';
+            const networkName = f.networkName?.stringValue || f.network?.stringValue || f.op?.stringValue || f.serviceName?.stringValue || '';
             const rawNotes = f.notes?.stringValue || '';
             const notes = this._cleanHtmlErrorNote(rawNotes);
             const destName = notes || networkName || f.className?.stringValue || typeName;
@@ -3209,6 +3209,124 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
     await this.rejectCustomerDeposit(uid, { amount, reason });
 
     return { success: true, amount };
+  }
+
+  /**
+   * تحديث حالة أي عملية للعميل (قيد الانتظار / ناجحة / فاشلة) مع تعديل رصيد العميل تلقائياً
+   */
+  async updateCustomerTransactionStatus(uid, opId, targetStatus) {
+    if (!uid || !opId) throw new Error('بيانات العملية غير مكتملة.');
+    if (targetStatus !== 'completed' && targetStatus !== 'failed') {
+      throw new Error('الحالة المستهدفة غير صالحة.');
+    }
+
+    const userUrl = `${this.baseUrl}/users/${uid}?key=${this.apiKey}`;
+    const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
+
+    const [uRes, hRes] = await Promise.all([fetch(userUrl), fetch(historyUrl)]);
+    if (!uRes.ok) throw new Error(`تعذر جلب بيانات العميل (${uRes.status})`);
+    if (!hRes.ok) throw new Error(`تعذر جلب سجل العمليات (${hRes.status})`);
+
+    const [uJson, hJson] = await Promise.all([uRes.json(), hRes.json()]);
+    const uf = uJson.fields || {};
+    const currentBalance = Number(
+      uf.balance?.doubleValue ?? uf.balance?.integerValue ?? uf.balance?.stringValue ?? 0
+    );
+
+    const rawValues = hJson.fields?.list?.arrayValue?.values || [];
+    const list = rawValues.map(v => this._fromFirestoreValue(v)).filter(Boolean);
+    const idx = list.findIndex(
+      item => String(item.id || item.transactionId || item.transid || item.operationId) === String(opId)
+    );
+    if (idx === -1) throw new Error('العملية غير موجودة في سجل العميل.');
+
+    const target = list[idx];
+    const oldStatus = this._normalizeTxStatus(target.s || target.status, target.r || target.readiness);
+    if (oldStatus === targetStatus) {
+      return { oldStatus, newStatus: targetStatus, amount: 0, balanceDelta: 0, newBalance: currentBalance };
+    }
+
+    const amount = Math.abs(Number(target.a !== undefined ? target.a : (target.amount || 0)));
+    const prevBal = Number(target.pb !== undefined ? target.pb : (target.previousBalance || 0));
+    const newBal = Number(target.nb !== undefined ? target.nb : (target.newBalance || 0));
+    const typeName = this._normalizeOpTypeName(target.t || target.transactionType || target.operationType || '');
+    const category = String(target.cat || target.category || '');
+    const isCredit = target.type === 'deposit' || category === 'إيداع' || (newBal > prevBal) || typeName.includes('شحن') || typeName.includes('إيداع') || typeName.includes('تغذية');
+
+    let balanceDelta = 0;
+    if (isCredit) {
+      if (oldStatus === 'completed' && targetStatus === 'failed') {
+        balanceDelta = -amount;
+      } else if (oldStatus !== 'completed' && targetStatus === 'completed') {
+        balanceDelta = amount;
+      }
+    } else {
+      if ((oldStatus === 'completed' || oldStatus === 'pending') && targetStatus === 'failed') {
+        balanceDelta = amount;
+      } else if ((oldStatus === 'failed' || oldStatus === 'cancelled') && targetStatus === 'completed') {
+        balanceDelta = -amount;
+      } else if (oldStatus === 'pending' && targetStatus === 'completed') {
+        balanceDelta = 0;
+      }
+    }
+
+    const updatedBalance = Number((currentBalance + balanceDelta).toFixed(2));
+    const readinessLabel = targetStatus === 'completed' ? 'جاهز' : 'غير جاهز';
+
+    list[idx] = {
+      ...target,
+      s: targetStatus,
+      status: targetStatus,
+      r: readinessLabel,
+      readiness: readinessLabel,
+      ...(balanceDelta !== 0 ? { nb: updatedBalance, newBalance: updatedBalance } : {})
+    };
+
+    if (balanceDelta !== 0) {
+      const patchUserRes = await fetch(`${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            balance: { doubleValue: updatedBalance }
+          }
+        })
+      });
+      if (!patchUserRes.ok) throw new Error(`فشل تحديث رصيد العميل (${patchUserRes.status})`);
+    }
+
+    const patchHistRes = await fetch(historyUrl, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          totalCount: { integerValue: String(list.length) },
+          lastUpdated: { timestampValue: new Date().toISOString() },
+          schema: { stringValue: 'compact_v1' },
+          list: this._toFirestoreValue(list)
+        }
+      })
+    });
+    if (!patchHistRes.ok) throw new Error(`فشل تحديث حالة العملية (${patchHistRes.status})`);
+
+    try {
+      const st = this.engine?.getState?.();
+      if (st && Array.isArray(st.customers)) {
+        const c = st.customers.find(x => String(x.uid || x.id) === String(uid));
+        if (c) {
+          c.balance = updatedBalance;
+          this.engine.saveState(st);
+        }
+      }
+    } catch (_) {}
+
+    return {
+      oldStatus,
+      newStatus: targetStatus,
+      amount,
+      balanceDelta,
+      newBalance: updatedBalance
+    };
   }
 
   async fetchSmsTemplates() {
