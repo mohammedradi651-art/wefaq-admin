@@ -3229,6 +3229,7 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
 
     const [uJson, hJson] = await Promise.all([uRes.json(), hRes.json()]);
     const uf = uJson.fields || {};
+    const fcmToken = uf.fcmToken?.stringValue || '';
     const currentBalance = Number(
       uf.balance?.doubleValue ?? uf.balance?.integerValue ?? uf.balance?.stringValue ?? 0
     );
@@ -3318,6 +3319,23 @@ KiL8mOmR2G1vOFdwUi+uyTsHgvVMCcAJ3+vZJyo0mhl4xIfhgVR0BKLEG7iVoq4Y
           this.engine.saveState(st);
         }
       }
+    } catch (_) {}
+
+    try {
+      const serviceLabel = target.net || target.network || target.networkName || target.op || target.serviceName || typeName || 'العملية';
+      const statusArabic = targetStatus === 'completed' ? 'ناجحة (جاهز)' : 'فاشلة';
+      let balanceNote = '';
+      if (balanceDelta > 0) {
+        balanceNote = ` وتم إرجاع مبلغ ${amount.toLocaleString()} ريال إلى رصيدك`;
+      } else if (balanceDelta < 0) {
+        balanceNote = ` وتم خصم مبلغ ${amount.toLocaleString()} ريال من رصيدك`;
+      }
+      await this.sendPersonalNotification(uid, {
+        title: `تحديث حالة عملية (${serviceLabel})`,
+        body: `تم تحديث حالة العملية رقم ${opId} بمبلغ ${amount.toLocaleString()} ريال إلى ${statusArabic}${balanceNote}. رصيدك الحالي: ${updatedBalance.toLocaleString()} ريال.`,
+        type: 'operation_status',
+        fcmToken
+      });
     } catch (_) {}
 
     return {
