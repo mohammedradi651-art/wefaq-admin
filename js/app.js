@@ -4486,6 +4486,7 @@ class AppController {
         key: 'yemen_mobile',
         name: 'يمن موبايل',
         color: '#b20443',
+        logo: 'assets/images/mobel.png',
         icon: 'fa-sim-card',
         sections: [
           { key: 'categories', label: 'باقات الدفع المسبق', type: 'categories' },
@@ -4497,6 +4498,7 @@ class AppController {
         key: 'you',
         name: 'يو (YOU)',
         color: '#d97706',
+        logo: 'assets/images/you.png',
         icon: 'fa-tower-cell',
         sections: [
           { key: 'categories', label: 'الباقات', type: 'categories' },
@@ -4507,6 +4509,7 @@ class AppController {
         key: 'sabafon',
         name: 'سبأفون',
         color: '#0284c7',
+        logo: 'assets/images/spfoon.png',
         icon: 'fa-signal',
         sections: [
           { key: 'categories', label: 'الباقات', type: 'categories' },
@@ -4518,6 +4521,7 @@ class AppController {
         key: 'why',
         name: 'واي (Y)',
         color: '#7c3aed',
+        logo: 'assets/images/y.png',
         icon: 'fa-wifi',
         sections: [
           { key: 'categories', label: 'الباقات', type: 'categories' },
@@ -4528,6 +4532,7 @@ class AppController {
         key: 'aden_net',
         name: 'عدن نت',
         color: '#0d9488',
+        logo: 'assets/images/aden.png',
         icon: 'fa-globe',
         sections: [
           { key: 'offers', label: 'الباقات', type: 'flat' }
@@ -4537,6 +4542,7 @@ class AppController {
         key: 'yemen_4g',
         name: 'يمن فورجي (4G)',
         color: '#0369a1',
+        logo: 'assets/images/g4.png',
         icon: 'fa-bolt',
         sections: [
           { key: 'offers', label: 'الباقات', type: 'flat' },
@@ -4547,6 +4553,7 @@ class AppController {
         key: 'internet',
         name: 'الإنترنت والأرضي',
         color: '#ea580c',
+        logo: 'assets/images/net.png',
         icon: 'fa-router',
         sections: [
           { key: 'categories', label: 'باقات الإنترنت', type: 'categories' },
@@ -4563,10 +4570,17 @@ class AppController {
     pageContent.innerHTML = `<div class="card" style="padding:36px; text-align:center; color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin"></i> جاري تحميل الباقات والأيقونات...</div>`;
 
     if (!this._telecomCatalog) {
+      const defaults = this.getDefaultTelecomCatalog();
       const fetched = await window.firebaseService.fetchTelecomCatalog();
-      this._telecomCatalog = (fetched && Object.keys(fetched).length > 0)
-        ? fetched
-        : this.getDefaultTelecomCatalog();
+      const merged = JSON.parse(JSON.stringify(defaults));
+      if (fetched && typeof fetched === 'object') {
+        for (const k of Object.keys(fetched)) {
+          if (fetched[k] && typeof fetched[k] === 'object') {
+            merged[k] = { ...(merged[k] || {}), ...fetched[k] };
+          }
+        }
+      }
+      this._telecomCatalog = merged;
     }
     const schema = this.getPackagesSchema();
     this._selectedPkgCompany = this._selectedPkgCompany || schema[0].key;
@@ -4579,96 +4593,7 @@ class AppController {
   }
 
   getDefaultTelecomCatalog() {
-    return {
-      yemen_mobile: {
-        iconUrl: '',
-        categories: [
-          {
-            id: 'ym_mazaya',
-            title: 'باقات مزايا',
-            badge: 'يمن موبايل',
-            iconUrl: '',
-            offers: [
-              { offerId: 'M1000', offerName: 'مزايا الشهري 1000', price: 1000, offertype: 'M1000', data: '1.5GB', minutes: '200', sms: '100', validity: 'شهر' },
-              { offerId: 'M2000', offerName: 'مزايا الشهري 2000', price: 2000, offertype: 'M2000', data: '4GB', minutes: '400', sms: '200', validity: 'شهر' }
-            ]
-          }
-        ],
-        postpaid_categories: [],
-        fawry: [
-          { name: 'فئة 500', price: 500, code: '500' },
-          { name: 'فئة 1000', price: 1000, code: '1000' },
-          { name: 'فئة 2000', price: 2000, code: '2000' }
-        ]
-      },
-      you: {
-        iconUrl: '',
-        categories: [],
-        fawry: [
-          { name: 'فئة 500', price: 500, code: '500' },
-          { name: 'فئة 1000', price: 1000, code: '1000' }
-        ]
-      },
-      sabafon: {
-        iconUrl: '',
-        categories: [],
-        north_fawry: [
-          { name: '22.5 وحدة', category: '22.5', price: 273, num: '22.5', days: '5 أيام', validity: '5 أيام' },
-          { name: '40 وحدة', category: '40', price: 484, num: '40', days: '8 أيام', validity: '8 أيام' },
-          { name: '60 وحدة', category: '60', price: 726, num: '60', days: '14 يوم', validity: '14 يوم' },
-          { name: '100 وحدة', category: '100', price: 1210, num: '100', days: '50 يوم', validity: '50 يوم' }
-        ],
-        south_fawry: [
-          { name: '600 ريال', category: '600', price: 960, num: '600', days: '7 أيام', validity: '7 أيام' },
-          { name: '1000 ريال', category: '1000', price: 1600, num: '1000', days: '15 يوم', validity: '15 يوم' },
-          { name: '1650 ريال', category: '1650', price: 2640, num: '1650', days: '30 يوم', validity: '30 يوم' }
-        ]
-      },
-      why: { iconUrl: '', categories: [], fawry: [] },
-      aden_net: {
-        iconUrl: '',
-        offers: [
-          { offerId: '20gb', offerName: 'عدن نت 20 جيجا', price: 3000, data: '20 GB', validity: 'شهر', num: '3000' },
-          { offerId: '40gb', offerName: 'عدن نت 40 جيجا', price: 6000, data: '40 GB', validity: 'شهر', num: '6000' },
-          { offerId: '60gb', offerName: 'عدن نت 60 جيجا', price: 9000, data: '60 GB', validity: 'شهر', num: '9000' }
-        ]
-      },
-      yemen_4g: {
-        iconUrl: '',
-        offers: [
-          { offerId: '4g_15gb', offerName: 'يمن فورجي 15 جيجا', price: 2400, data: '15 GB', validity: 'شهر', offertype: '4G_15GB' },
-          { offerId: '4g_25gb', offerName: 'يمن فورجي 25 جيجا', price: 4000, data: '25 GB', validity: 'شهر', offertype: '4G_25GB' },
-          { offerId: '4g_60gb', offerName: 'يمن فورجي 60 جيجا', price: 8000, data: '60 GB', validity: 'شهر', offertype: '4G_60GB' }
-        ],
-        fawry: []
-      },
-      internet: {
-        iconUrl: '',
-        categories: [
-          {
-            id: 'net_1m',
-            title: '1 ميجا',
-            badge: 'ADSL',
-            offers: [
-              { name: '10GB', offerName: '10GB', price: 1575, data: '10GB', validity: 'شهر' },
-              { name: '24GB', offerName: '24GB', price: 3150, data: '24GB', validity: 'شهر' },
-              { name: '100GB', offerName: '100GB', price: 10500, data: '100GB', validity: 'شهر' }
-            ]
-          },
-          {
-            id: 'net_2m',
-            title: '2 ميجا',
-            badge: 'ADSL',
-            offers: [
-              { name: '24GB', offerName: '24GB', price: 2520, data: '24GB', validity: 'شهر' },
-              { name: '50GB', offerName: '50GB', price: 4725, data: '50GB', validity: 'شهر' },
-              { name: '188GB', offerName: '188GB', price: 15750, data: '188GB', validity: 'شهر' }
-            ]
-          }
-        ],
-        fawry: []
-      }
-    };
+    return JSON.parse(JSON.stringify(window.DEFAULT_TELECOM_CATALOG || {}));
   }
 
   drawPackagesCatalogUI() {
@@ -4684,13 +4609,13 @@ class AppController {
 
     const companyCardsHtml = schema.map(c => {
       const active = c.key === comp.key;
-      const cIcon = (catalog[c.key]?.iconUrl || '').trim();
+      const cIcon = (catalog[c.key]?.iconUrl || '').trim() || c.logo;
       return `
-        <button onclick="app.selectPkgCompany('${c.key}')" style="display:flex; align-items:center; gap:10px; padding:11px 15px; border-radius:14px; border:2px solid ${active ? c.color : 'var(--border-light)'}; background:${active ? c.color + '14' : 'var(--bg-card)'}; cursor:pointer; transition:all .15s;">
-          <div style="width:34px; height:34px; border-radius:10px; background:${c.color}; color:#fff; display:flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0;">
-            ${cIcon ? `<img src="${this.escapeHtml(cIcon)}" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display='none'">` : `<i class="fa-solid ${c.icon}"></i>`}
+        <button onclick="app.selectPkgCompany('${c.key}')" style="display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:14px; border:2px solid ${active ? c.color : 'var(--border-light)'}; background:${active ? c.color + '14' : 'var(--bg-card)'}; box-shadow:${active ? '0 4px 14px ' + c.color + '22' : 'none'}; cursor:pointer; transition:all .15s;">
+          <div style="width:36px; height:36px; border-radius:10px; background:#fff; border:1px solid var(--border-light); display:flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0; padding:3px;">
+            <img src="${this.escapeHtml(cIcon)}" style="width:100%;height:100%;object-fit:contain;" onerror="this.style.display='none'">
           </div>
-          <span style="font-weight:800; font-size:13px; color:var(--text-main); white-space:nowrap;">${c.name}</span>
+          <span style="font-weight:800; font-size:13px; color:${active ? c.color : 'var(--text-main)'}; white-space:nowrap;">${c.name}</span>
         </button>
       `;
     }).join('');
@@ -4867,10 +4792,54 @@ class AppController {
   }
 
   _openCategoryDialog(cat) {
-    const title = prompt('اسم القائمة (مثال: باقات مزايا):', cat.title || '');
-    if (title === null || !title.trim()) return;
-    const badge = prompt('الشارة / الوصف القصير (مثال: 4G / دفع مسبق):', cat.badge || '') ?? '';
-    const iconUrl = prompt('رابط أيقونة القائمة (اختياري):', cat.iconUrl || '') ?? '';
+    let overlay = document.getElementById('pkgCategoryModal');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'pkgCategoryModal';
+      overlay.className = 'modal-overlay';
+      overlay.innerHTML = `
+        <div class="modal-dialog" style="max-width:480px; width:95%;">
+          <div class="modal-header">
+            <h3 id="pkgCatModalTitle"><i class="fa-solid fa-layer-group"></i> إدارة القائمة</h3>
+            <button class="modal-close" onclick="app.closeModal('pkgCategoryModal')">&times;</button>
+          </div>
+          <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+            <div>
+              <label style="display:block; font-size:12.5px; font-weight:700; margin-bottom:5px;">اسم القائمة</label>
+              <input type="text" id="pkgCatTitleInput" placeholder="مثال: باقات مزايا" style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px;">
+            </div>
+            <div>
+              <label style="display:block; font-size:12.5px; font-weight:700; margin-bottom:5px;">الشارة / الوصف القصير</label>
+              <input type="text" id="pkgCatBadgeInput" placeholder="مثال: 4G / دفع مسبق" style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px;">
+            </div>
+            <div>
+              <label style="display:block; font-size:12.5px; font-weight:700; margin-bottom:5px;">رابط أيقونة القائمة (اختياري)</label>
+              <input type="text" id="pkgCatIconInput" placeholder="https://..." style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px; direction:ltr;">
+            </div>
+            <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
+              <button class="btn-bank-action" onclick="app.closeModal('pkgCategoryModal')">إلغاء</button>
+              <button class="btn-primary" onclick="app.submitCategoryModal()" style="padding:9px 20px;">حفظ القائمة</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+    }
+    document.getElementById('pkgCatModalTitle').innerHTML = `<i class="fa-solid fa-layer-group"></i> ${this._editCatIndex >= 0 ? 'تعديل القائمة' : 'إضافة قائمة جديدة'}`;
+    document.getElementById('pkgCatTitleInput').value = cat.title || '';
+    document.getElementById('pkgCatBadgeInput').value = cat.badge || '';
+    document.getElementById('pkgCatIconInput').value = cat.iconUrl || '';
+    overlay.classList.add('active');
+  }
+
+  submitCategoryModal() {
+    const title = (document.getElementById('pkgCatTitleInput')?.value || '').trim();
+    const badge = (document.getElementById('pkgCatBadgeInput')?.value || '').trim();
+    const iconUrl = (document.getElementById('pkgCatIconInput')?.value || '').trim();
+    if (!title) {
+      window.showToast('يرجى إدخال اسم القائمة', 'warning');
+      return;
+    }
 
     this._telecomCatalog = this._telecomCatalog || {};
     this._telecomCatalog[this._selectedPkgCompany] = this._telecomCatalog[this._selectedPkgCompany] || {};
@@ -4879,19 +4848,20 @@ class AppController {
       : [];
 
     if (this._editCatIndex >= 0 && arr[this._editCatIndex]) {
-      arr[this._editCatIndex] = { ...arr[this._editCatIndex], title: title.trim(), badge: badge.trim(), iconUrl: iconUrl.trim() };
+      arr[this._editCatIndex] = { ...arr[this._editCatIndex], title, badge, iconUrl };
     } else {
-      arr.push({ id: 'cat_' + Date.now(), title: title.trim(), badge: badge.trim(), iconUrl: iconUrl.trim(), offers: [] });
+      arr.push({ id: 'cat_' + Date.now(), title, badge, iconUrl, offers: [] });
     }
     this._telecomCatalog[this._selectedPkgCompany][this._selectedPkgSection] = arr;
+    this.closeModal('pkgCategoryModal');
     this.drawPackagesCatalogUI();
   }
 
   deletePkgCategory(idx) {
-    if (!confirm('هل تريد حذف هذه القائمة وجميع باقاتها؟')) return;
     const arr = this._telecomCatalog?.[this._selectedPkgCompany]?.[this._selectedPkgSection];
     if (Array.isArray(arr)) {
       arr.splice(idx, 1);
+      window.showToast('تم حذف القائمة (اضغط حفظ لنشر التعديل)', 'info');
       this.drawPackagesCatalogUI();
     }
   }
@@ -4909,31 +4879,101 @@ class AppController {
   }
 
   _openOfferDialog(catIdx, offerIdx, item) {
-    const offerName = prompt('اسم الباقة / الفئة:', item.offerName || item.name || item.category || '');
-    if (offerName === null || !offerName.trim()) return;
-    const priceRaw = prompt('السعر (بالريال):', String(item.price || ''));
-    if (priceRaw === null) return;
-    const price = Number(priceRaw) || 0;
-    const code = prompt('كود الباقة / الرقم (offerId / offertype / num):', item.offerId || item.code || item.num || '') ?? '';
-    const data = prompt('البيانات / الإنترنت (مثال: 5GB أو -):', item.data || '-') ?? '-';
-    const minutes = prompt('الدقائق (مثال: 300 أو -):', item.minutes || '-') ?? '-';
-    const sms = prompt('الرسائل (مثال: 100 أو -):', item.sms || '-') ?? '-';
-    const validity = prompt('الصلاحية (مثال: 30 يوم):', item.validity || item.days || 'شهر') ?? '';
+    this._editOfferTarget = { catIdx, offerIdx };
+    let overlay = document.getElementById('pkgOfferModal');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'pkgOfferModal';
+      overlay.className = 'modal-overlay';
+      overlay.innerHTML = `
+        <div class="modal-dialog" style="max-width:560px; width:95%;">
+          <div class="modal-header">
+            <h3 id="pkgOfferModalTitle"><i class="fa-solid fa-box-open"></i> بيانات الباقة</h3>
+            <button class="modal-close" onclick="app.closeModal('pkgOfferModal')">&times;</button>
+          </div>
+          <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              <div style="grid-column:span 2;">
+                <label style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">اسم الباقة / الفئة *</label>
+                <input type="text" id="pkgOffNameInput" placeholder="مثال: مزايا الشهري 1000" style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px;">
+              </div>
+              <div>
+                <label style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">السعر (ر.ي) *</label>
+                <input type="number" id="pkgOffPriceInput" placeholder="1000" style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px; direction:ltr;">
+              </div>
+              <div>
+                <label style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">كود الباقة (offerId / num)</label>
+                <input type="text" id="pkgOffCodeInput" placeholder="مثال: A74348" style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px; font-family:monospace; direction:ltr;">
+              </div>
+              <div>
+                <label style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">الإنترنت / البيانات</label>
+                <input type="text" id="pkgOffDataInput" placeholder="مثال: 4GB أو -" style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px;">
+              </div>
+              <div>
+                <label style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">الدقائق</label>
+                <input type="text" id="pkgOffMinInput" placeholder="مثال: 300 أو -" style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px;">
+              </div>
+              <div>
+                <label style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">الرسائل</label>
+                <input type="text" id="pkgOffSmsInput" placeholder="مثال: 100 أو -" style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px;">
+              </div>
+              <div>
+                <label style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">الصلاحية</label>
+                <input type="text" id="pkgOffValInput" placeholder="مثال: 30 يوم" style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px;">
+              </div>
+            </div>
+            <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:6px;">
+              <button class="btn-bank-action" onclick="app.closeModal('pkgOfferModal')">إلغاء</button>
+              <button class="btn-primary" onclick="app.submitOfferModal()" style="padding:9px 22px;">حفظ الباقة</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+    }
+
+    document.getElementById('pkgOfferModalTitle').innerHTML = `<i class="fa-solid fa-box-open"></i> ${offerIdx >= 0 ? 'تعديل الباقة' : 'إضافة باقة جديدة'}`;
+    document.getElementById('pkgOffNameInput').value = item.offerName || item.name || item.category || '';
+    document.getElementById('pkgOffPriceInput').value = item.price || '';
+    document.getElementById('pkgOffCodeInput').value = item.offertype || item.offerId || item.packageid || item.code || item.num || '';
+    document.getElementById('pkgOffDataInput').value = item.data || '-';
+    document.getElementById('pkgOffMinInput').value = item.minutes || '-';
+    document.getElementById('pkgOffSmsInput').value = item.sms || '-';
+    document.getElementById('pkgOffValInput').value = item.validity || item.days || 'شهر';
+    overlay.classList.add('active');
+  }
+
+  submitOfferModal() {
+    const { catIdx, offerIdx } = this._editOfferTarget || { catIdx: -1, offerIdx: -1 };
+    const offerName = (document.getElementById('pkgOffNameInput')?.value || '').trim();
+    const price = Number(document.getElementById('pkgOffPriceInput')?.value || 0) || 0;
+    const code = (document.getElementById('pkgOffCodeInput')?.value || '').trim();
+    const data = (document.getElementById('pkgOffDataInput')?.value || '-').trim() || '-';
+    const minutes = (document.getElementById('pkgOffMinInput')?.value || '-').trim() || '-';
+    const sms = (document.getElementById('pkgOffSmsInput')?.value || '-').trim() || '-';
+    const validity = (document.getElementById('pkgOffValInput')?.value || '').trim();
+
+    if (!offerName || price <= 0) {
+      window.showToast('يرجى إدخال اسم الباقة والسعر الصحيح', 'warning');
+      return;
+    }
 
     const newItem = {
-      offerName: offerName.trim(),
-      name: offerName.trim(),
-      category: offerName.trim(),
+      offerName,
+      name: offerName,
+      category: offerName,
       price,
-      offerId: code.trim(),
-      offertype: code.trim(),
-      code: code.trim(),
-      num: code.trim() || String(price),
-      data: data.trim() || '-',
-      minutes: minutes.trim() || '-',
-      sms: sms.trim() || '-',
-      validity: validity.trim(),
-      days: validity.trim()
+      offerId: code || ('off_' + Date.now()),
+      offertype: code,
+      packageid: code,
+      packageCode: code,
+      code,
+      num: code || String(price),
+      data,
+      minutes,
+      sms,
+      validity,
+      days: validity
     };
 
     this._telecomCatalog = this._telecomCatalog || {};
@@ -4953,17 +4993,19 @@ class AppController {
       else list.push(newItem);
       this._telecomCatalog[this._selectedPkgCompany][this._selectedPkgSection] = list;
     }
+
+    this.closeModal('pkgOfferModal');
     this.drawPackagesCatalogUI();
   }
 
   deletePkgOffer(catIdx, offerIdx) {
-    if (!confirm('هل تريد حذف هذا العنصر؟')) return;
     const compData = this._telecomCatalog?.[this._selectedPkgCompany] || {};
     if (catIdx >= 0) {
       compData[this._selectedPkgSection]?.[catIdx]?.offers?.splice(offerIdx, 1);
     } else {
       compData[this._selectedPkgSection]?.splice(offerIdx, 1);
     }
+    window.showToast('تم حذف الباقة (اضغط حفظ لنشر التعديل)', 'info');
     this.drawPackagesCatalogUI();
   }
 
