@@ -4521,7 +4521,7 @@ class AppController {
         key: 'why',
         name: 'واي (Y)',
         color: '#7c3aed',
-        logo: 'assets/images/y.png',
+        logo: 'assets/images/Wahi.png',
         icon: 'fa-wifi',
         sections: [
           { key: 'categories', label: 'الباقات', type: 'categories' },

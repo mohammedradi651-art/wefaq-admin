@@ -59,7 +59,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "30 يوم",
             "offertype": "A33882"
           }
-        ]
+        ],
+        "imageAsset": "photo/1.png"
       },
       {
         "id": "4g_mazaya",
@@ -157,7 +158,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "شهر",
             "offertype": "A31338"
           }
-        ]
+        ],
+        "imageAsset": "photo/2.png"
       },
       {
         "id": "4g_net",
@@ -237,7 +239,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "40 يوم",
             "offertype": "A3347"
           }
-        ]
+        ],
+        "imageAsset": "photo/2.png"
       },
       {
         "id": "volte",
@@ -314,7 +317,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "شهر",
             "offertype": "A33883"
           }
-        ]
+        ],
+        "imageAsset": "photo/2.png"
       },
       {
         "id": "monthly_net",
@@ -394,7 +398,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "شهر",
             "offertype": "A69343"
           }
-        ]
+        ],
+        "imageAsset": "photo/4.png"
       },
       {
         "id": "10day_net",
@@ -434,7 +439,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "10 ايام",
             "offertype": "A74351"
           }
-        ]
+        ],
+        "imageAsset": "photo/3.png"
       }
     ],
     "postpaid_categories": [
@@ -484,7 +490,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "شهر",
             "offertype": "A76328"
           }
-        ]
+        ],
+        "imageAsset": "photo/1.png"
       },
       {
         "id": "4g_mazaya",
@@ -600,7 +607,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "30 يوم",
             "offertype": "A44882"
           }
-        ]
+        ],
+        "imageAsset": "photo/2.png"
       },
       {
         "id": "4g_net",
@@ -696,7 +704,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "شهر",
             "offertype": "A4829"
           }
-        ]
+        ],
+        "imageAsset": "photo/2.png"
       },
       {
         "id": "volte",
@@ -773,7 +782,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "شهر",
             "offertype": "A44883"
           }
-        ]
+        ],
+        "imageAsset": "photo/2.png"
       },
       {
         "id": "monthly_net",
@@ -853,7 +863,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "شهر",
             "offertype": "A6936O"
           }
-        ]
+        ],
+        "imageAsset": "photo/4.png"
       },
       {
         "id": "10day_net",
@@ -893,7 +904,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "10 ايام",
             "offertype": "A74354"
           }
-        ]
+        ],
+        "imageAsset": "photo/3.png"
       }
     ],
     "fawry": [
@@ -1025,7 +1037,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "شهر",
             "offertype": "Smart3Giga_3G_PRE"
           }
-        ]
+        ],
+        "imageAsset": "assets/images/you.png"
       }
     ],
     "fawry": [
@@ -1069,7 +1082,8 @@ window.DEFAULT_TELECOM_CATALOG = {
         "title": "قريباً باقات سبأفون",
         "badge": "سبأفون",
         "iconUrl": "",
-        "offers": []
+        "offers": [],
+        "imageAsset": "assets/images/spfoon.png"
       },
       {
         "id": "south_aman",
@@ -1087,7 +1101,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "validity": "30 يوم",
             "packageCode": ""
           }
-        ]
+        ],
+        "imageAsset": "assets/images/spfoon.png"
       }
     ],
     "north_fawry": [
@@ -1306,7 +1321,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "sms": "500",
             "minutes": "200"
           }
-        ]
+        ],
+        "imageAsset": "assets/images/Wahi.png"
       }
     ],
     "fawry": [
@@ -1511,7 +1527,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "data": "100GB",
             "validity": "شهر"
           }
-        ]
+        ],
+        "imageAsset": "assets/images/net.png"
       },
       {
         "id": "net_2",
@@ -1540,7 +1557,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "data": "188GB",
             "validity": "شهر"
           }
-        ]
+        ],
+        "imageAsset": "assets/images/net.png"
       },
       {
         "id": "net_3",
@@ -1569,7 +1587,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "data": "480GB",
             "validity": "شهر"
           }
-        ]
+        ],
+        "imageAsset": "assets/images/net.png"
       },
       {
         "id": "net_4",
@@ -1598,7 +1617,8 @@ window.DEFAULT_TELECOM_CATALOG = {
             "data": "720GB",
             "validity": "شهر"
           }
-        ]
+        ],
+        "imageAsset": "assets/images/net.png"
       }
     ],
     "fawry": [
