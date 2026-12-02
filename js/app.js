@@ -4672,7 +4672,7 @@ class AppController {
                     <tr>
                       <th>اسم الباقة</th>
                       <th>السعر</th>
-                      <th>الكود (offerId)</th>
+                      <th>الكود الحقيقي (offertype)</th>
                       <th>البيانات / الدقائق / الصلاحية</th>
                       <th>إجراء</th>
                     </tr>
@@ -4682,7 +4682,7 @@ class AppController {
                       <tr>
                         <td style="font-weight:700;">${this.escapeHtml(o.offerName || o.name || '')}</td>
                         <td style="font-weight:800; color:${comp.color};">${Number(o.price || 0).toLocaleString()} ر.ي</td>
-                        <td style="font-family:monospace; direction:ltr;">${this.escapeHtml(o.offerId || o.code || o.packageid || '—')}</td>
+                        <td style="font-family:monospace; direction:ltr;">${this.escapeHtml(o.offertype || o.packageCode || o.packageid || o.code || o.num || o.offerId || '—')}</td>
                         <td style="font-size:11.5px; color:var(--text-muted);">${this.escapeHtml([o.data, o.minutes, o.sms, o.validity].filter(x => x && x !== '-').join(' • ') || '—')}</td>
                         <td style="white-space:nowrap;">
                           <button class="btn-bank-action" style="color:#0284c7;" onclick="app.openEditOfferModal(${cIdx}, ${oIdx})"><i class="fa-solid fa-pen"></i></button>
@@ -4722,7 +4722,7 @@ class AppController {
                 <tr>
                   <td style="font-weight:700;">${this.escapeHtml(o.offerName || o.name || o.category || '')}</td>
                   <td style="font-weight:800; color:${comp.color};">${Number(o.price || 0).toLocaleString()} ر.ي</td>
-                  <td style="font-family:monospace; direction:ltr;">${this.escapeHtml(o.offerId || o.code || o.num || '—')}</td>
+                  <td style="font-family:monospace; direction:ltr;">${this.escapeHtml(o.offertype || o.packageCode || o.packageid || o.code || o.num || o.offerId || '—')}</td>
                   <td style="font-size:11.5px; color:var(--text-muted);">${this.escapeHtml([o.data, o.validity, o.days].filter(x => x && x !== '-').join(' • ') || '—')}</td>
                   <td style="white-space:nowrap;">
                     <button class="btn-bank-action" style="color:#0284c7;" onclick="app.openEditOfferModal(-1, ${oIdx})"><i class="fa-solid fa-pen"></i></button>
@@ -4909,8 +4909,8 @@ class AppController {
                 <input type="number" id="pkgOffPriceInput" placeholder="1000" style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px; direction:ltr;">
               </div>
               <div>
-                <label style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">كود الباقة (offerId / num)</label>
-                <input type="text" id="pkgOffCodeInput" placeholder="مثال: A74348" style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px; font-family:monospace; direction:ltr;">
+                <label style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">كود الباقة الحقيقي (offertype / packageCode / num)</label>
+                <input type="text" id="pkgOffCodeInput" placeholder="مثال: A38394" style="width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:10px; font-family:monospace; direction:ltr;">
               </div>
               <div>
                 <label style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">الإنترنت / البيانات</label>
@@ -4942,7 +4942,7 @@ class AppController {
     document.getElementById('pkgOfferModalTitle').innerHTML = `<i class="fa-solid fa-box-open"></i> ${offerIdx >= 0 ? 'تعديل الباقة' : 'إضافة باقة جديدة'}`;
     document.getElementById('pkgOffNameInput').value = item.offerName || item.name || item.category || '';
     document.getElementById('pkgOffPriceInput').value = item.price || '';
-    document.getElementById('pkgOffCodeInput').value = item.offertype || item.offerId || item.packageid || item.code || item.num || '';
+    document.getElementById('pkgOffCodeInput').value = item.offertype || item.packageCode || item.packageid || item.code || item.num || item.offerId || '';
     document.getElementById('pkgOffDataInput').value = item.data || '-';
     document.getElementById('pkgOffMinInput').value = item.minutes || '-';
     document.getElementById('pkgOffSmsInput').value = item.sms || '-';
