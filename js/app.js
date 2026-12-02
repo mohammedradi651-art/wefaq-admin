@@ -4783,6 +4783,7 @@ class AppController {
     this._telecomCatalog[this._selectedPkgCompany] = this._telecomCatalog[this._selectedPkgCompany] || {};
     this._telecomCatalog[this._selectedPkgCompany].iconUrl = String(url || '').trim();
     this.drawPackagesCatalogUI();
+    this.savePackagesCatalog(true);
   }
 
   openAddCategoryModal() {
@@ -4860,14 +4861,15 @@ class AppController {
     this._telecomCatalog[this._selectedPkgCompany][this._selectedPkgSection] = arr;
     this.closeModal('pkgCategoryModal');
     this.drawPackagesCatalogUI();
+    this.savePackagesCatalog(true);
   }
 
   deletePkgCategory(idx) {
     const arr = this._telecomCatalog?.[this._selectedPkgCompany]?.[this._selectedPkgSection];
     if (Array.isArray(arr)) {
       arr.splice(idx, 1);
-      window.showToast('تم حذف القائمة (اضغط حفظ لنشر التعديل)', 'info');
       this.drawPackagesCatalogUI();
+      this.savePackagesCatalog(true);
     }
   }
 
@@ -5001,6 +5003,7 @@ class AppController {
 
     this.closeModal('pkgOfferModal');
     this.drawPackagesCatalogUI();
+    this.savePackagesCatalog(true);
   }
 
   deletePkgOffer(catIdx, offerIdx) {
@@ -5010,11 +5013,11 @@ class AppController {
     } else {
       compData[this._selectedPkgSection]?.splice(offerIdx, 1);
     }
-    window.showToast('تم حذف الباقة (اضغط حفظ لنشر التعديل)', 'info');
     this.drawPackagesCatalogUI();
+    this.savePackagesCatalog(true);
   }
 
-  async savePackagesCatalog() {
+  async savePackagesCatalog(silent = false) {
     const btn = document.getElementById('saveCatalogBtn');
     const orig = btn?.innerHTML || '';
     if (btn) {
@@ -5023,7 +5026,10 @@ class AppController {
     }
     try {
       await window.firebaseService.saveTelecomCatalog(this._telecomCatalog || {});
-      window.showToast('تم حفظ ونشر الباقات والأيقونات للتطبيق بنجاح (0 قراءات إضافية)!', 'success');
+      window.showToast(
+        silent ? 'تم الحفظ ونشر التعديل تلقائياً' : 'تم حفظ ونشر الباقات والأيقونات للتطبيق بنجاح (0 قراءات إضافية)!',
+        'success'
+      );
     } catch (e) {
       window.showToast(e.message || 'تعذر حفظ الباقات', 'error');
     } finally {
