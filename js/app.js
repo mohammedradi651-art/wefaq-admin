@@ -949,7 +949,7 @@ class AppController {
     });
   }
 
-  async openCustomerDevicesModal(uid, customerName = '') {
+  async openCustomerDevicesModal(uid, customerName = '', feedback = null) {
     let overlay = document.getElementById('customerDevicesModal');
     if (!overlay) {
       overlay = document.createElement('div');
@@ -972,13 +972,45 @@ class AppController {
     if (titleEl) {
       titleEl.innerHTML = `<i class="fa-solid fa-mobile-screen-button"></i> أجهزة العميل: ${this.escapeHtml(customerName || uid)}`;
     }
-    if (bodyEl) {
+    if (bodyEl && !feedback) {
       bodyEl.innerHTML = `<div style="text-align:center; padding:24px; color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin"></i> جاري تحميل الأجهزة...</div>`;
     }
     overlay.classList.add('active');
 
-    const devices = await window.firebaseService.fetchCustomerDevices(uid);
+    const [devices, skipVerification] = await Promise.all([
+      window.firebaseService.fetchCustomerDevices(uid),
+      window.firebaseService.getCustomerSkipDeviceVerification(uid)
+    ]);
+
     const renderDevicesHtml = (list) => {
+      const feedbackHtml = feedback
+        ? `<div style="margin-bottom:14px; padding:11px 14px; border-radius:var(--radius-sm); font-size:13px; font-weight:700; display:flex; align-items:center; gap:8px; ${
+            feedback.ok
+              ? 'background:#ecfdf5; color:#065f46; border:1px solid #6ee7b7;'
+              : 'background:#fef2f2; color:#991b1b; border:1px solid #fca5a5;'
+          }">
+            <i class="fa-solid ${feedback.ok ? 'fa-circle-check' : 'fa-circle-xmark'}"></i>
+            <span>${this.escapeHtml(feedback.text)}</span>
+          </div>`
+        : '';
+
+      const skipBoxHtml = `
+        <div style="margin-bottom:14px; padding:12px 14px; border-radius:var(--radius-sm); border:1px solid ${skipVerification ? '#fcd34d' : 'var(--border-light)'}; background:${skipVerification ? '#fffbeb' : 'var(--bg-subtle)'}; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div>
+            <div style="font-size:13px; font-weight:800; color:var(--text-main);">
+              ${skipVerification ? 'تم إلغاء تأكيد الأجهزة لهذا الحساب (وضع Google Play / المراجعة)' : 'تأكيد الأجهزة مفعّل لهذا الحساب'}
+            </div>
+            <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">
+              ${skipVerification ? 'يمكن الدخول لهذا الحساب من أي جهاز بدون طلب رمز تحقق.' : 'يمكنك تعطيل تأكيد الأجهزة لحساب المراجعة في Google Play.'}
+            </div>
+          </div>
+          <button class="btn-bank-action" style="background:${skipVerification ? '#059669' : '#d97706'}; color:#fff; padding:8px 14px; border-radius:8px; font-weight:700;" onclick="app.toggleSkipDeviceVerification('${uid}', ${!skipVerification}, '${this.escapeHtml(customerName)}')">
+            <i class="fa-solid ${skipVerification ? 'fa-shield-halved' : 'fa-unlock'}"></i>
+            ${skipVerification ? 'إعادة تفعيل تأكيد الأجهزة' : 'إلغاء تأكيد الأجهزة (Google Play)'}
+          </button>
+        </div>
+      `;
+
       const rows = (list || []).map((d) => {
         const devId = this.escapeHtml(d.deviceId || '—');
         const model = this.escapeHtml(d.model || 'جهاز غير معروف');
@@ -1006,6 +1038,8 @@ class AppController {
       }).join('');
 
       return `
+        ${feedbackHtml}
+        ${skipBoxHtml}
         <div style="background:var(--bg-subtle); padding:14px; border-radius:var(--radius-sm); margin-bottom:16px; border:1px solid var(--border-light);">
           <label style="display:block; font-size:12.5px; font-weight:700; margin-bottom:8px;">
             إضافة وتأكيد جهاز يدوياً (عند تواصل العميل عبر الواتساب)
@@ -1038,39 +1072,63 @@ class AppController {
     if (bodyEl) bodyEl.innerHTML = renderDevicesHtml(devices);
   }
 
+  async toggleSkipDeviceVerification(uid, skip, customerName = '') {
+    try {
+      await window.firebaseService.setCustomerSkipDeviceVerification(uid, skip);
+      const msg = skip
+        ? 'تم إلغاء تأكيد الأجهزة لهذا الحساب بنجاح (يدخل من أي جهاز)'
+        : 'تم إعادة تفعيل تأكيد الأجهزة لهذا الحساب بنجاح';
+      if (window.showToast) window.showToast(msg, 'success');
+      await this.openCustomerDevicesModal(uid, customerName, { ok: true, text: msg });
+    } catch (e) {
+      const errMsg = e.message || 'فشل تحديث إعداد تأكيد الأجهزة';
+      if (window.showToast) window.showToast(errMsg, 'error');
+      await this.openCustomerDevicesModal(uid, customerName, { ok: false, text: errMsg });
+    }
+  }
+
   async manualApproveCustomerDevice(uid, customerName = '') {
     const input = document.getElementById('manualApproveDeviceId');
     const deviceId = (input?.value || '').trim();
     if (!deviceId) {
-      this.showToast('يرجى إدخال رقم الجهاز أولاً', 'warning');
+      if (window.showToast) window.showToast('يرجى إدخال رقم الجهاز أولاً', 'warning');
+      await this.openCustomerDevicesModal(uid, customerName, { ok: false, text: 'يرجى إدخال رقم الجهاز أولاً' });
       return;
     }
     try {
       await window.firebaseService.approveOrAddCustomerDevice(uid, { deviceId, status: 'approved' });
-      this.showToast('تم تأكيد وإضافة الجهاز بنجاح', 'success');
-      await this.openCustomerDevicesModal(uid, customerName);
+      if (window.showToast) window.showToast('تم التأكيد وإضافة الجهاز بنجاح', 'success');
+      await this.openCustomerDevicesModal(uid, customerName, { ok: true, text: `تم تأكيد الجهاز (${deviceId}) بنجاح` });
     } catch (e) {
-      this.showToast(e.message || 'تعذر اعتماد الجهاز', 'error');
+      const errMsg = e.message || 'فشل تأكيد الجهاز';
+      if (window.showToast) window.showToast(errMsg, 'error');
+      await this.openCustomerDevicesModal(uid, customerName, { ok: false, text: errMsg });
     }
   }
 
   async setCustomerDeviceStatus(uid, deviceId, status, customerName = '') {
     try {
       await window.firebaseService.approveOrAddCustomerDevice(uid, { deviceId, status });
-      this.showToast(status === 'approved' ? 'تم اعتماد الجهاز بنجاح' : 'تم حظر الجهاز', 'success');
-      await this.openCustomerDevicesModal(uid, customerName);
+      const msg = status === 'approved' ? `تم اعتماد الجهاز (${deviceId}) بنجاح` : `تم حظر الجهاز (${deviceId})`;
+      if (window.showToast) window.showToast(msg, 'success');
+      await this.openCustomerDevicesModal(uid, customerName, { ok: true, text: msg });
     } catch (e) {
-      this.showToast(e.message || 'تعذر تحديث حالة الجهاز', 'error');
+      const errMsg = e.message || 'فشل تحديث حالة الجهاز';
+      if (window.showToast) window.showToast(errMsg, 'error');
+      await this.openCustomerDevicesModal(uid, customerName, { ok: false, text: errMsg });
     }
   }
 
   async deleteCustomerDevice(uid, deviceId, customerName = '') {
     try {
       await window.firebaseService.removeCustomerDevice(uid, deviceId);
-      this.showToast('تم حذف الجهاز', 'success');
-      await this.openCustomerDevicesModal(uid, customerName);
+      const msg = `تم حذف الجهاز (${deviceId}) بنجاح`;
+      if (window.showToast) window.showToast(msg, 'success');
+      await this.openCustomerDevicesModal(uid, customerName, { ok: true, text: msg });
     } catch (e) {
-      this.showToast(e.message || 'تعذر حذف الجهاز', 'error');
+      const errMsg = e.message || 'فشل حذف الجهاز';
+      if (window.showToast) window.showToast(errMsg, 'error');
+      await this.openCustomerDevicesModal(uid, customerName, { ok: false, text: errMsg });
     }
   }
 

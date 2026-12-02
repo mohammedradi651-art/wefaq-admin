@@ -3348,6 +3348,37 @@ class FirebaseService {
     return true;
   }
 
+  async getCustomerSkipDeviceVerification(uid) {
+    if (!uid) return false;
+    const url = `${this.baseUrl}/users/${encodeURIComponent(uid)}?key=${this.apiKey}`;
+    try {
+      const res = await this._authFetch(url);
+      if (!res.ok) return false;
+      const doc = await res.json();
+      return Boolean(this._fromFirestoreValue(doc.fields?.skipDeviceVerification));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async setCustomerSkipDeviceVerification(uid, skip) {
+    if (!uid) throw new Error('معرّف العميل مطلوب');
+    const url = `${this.baseUrl}/users/${encodeURIComponent(uid)}?updateMask.fieldPaths=skipDeviceVerification&key=${this.apiKey}`;
+    const res = await this._authFetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          skipDeviceVerification: this._toFirestoreValue(Boolean(skip))
+        }
+      })
+    });
+    if (!res.ok) {
+      throw new Error(`تعذر تحديث إعداد تأكيد الأجهزة (${res.status})`);
+    }
+    return Boolean(skip);
+  }
+
   async fetchCustomerDevices(uid) {
     if (!uid) return [];
     const url = `${this.baseUrl}/users/${encodeURIComponent(uid)}/user_devices/${encodeURIComponent(uid)}?key=${this.apiKey}`;
