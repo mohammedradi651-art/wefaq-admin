@@ -4557,13 +4557,16 @@ class AppController {
   }
 
   async renderPackagesCatalogView() {
-    const pageContent = document.getElementById('pageContent');
+    const pageContent = document.getElementById('pageContentContainer');
     if (!pageContent) return;
 
     pageContent.innerHTML = `<div class="card" style="padding:36px; text-align:center; color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin"></i> جاري تحميل الباقات والأيقونات...</div>`;
 
     if (!this._telecomCatalog) {
-      this._telecomCatalog = await window.firebaseService.fetchTelecomCatalog();
+      const fetched = await window.firebaseService.fetchTelecomCatalog();
+      this._telecomCatalog = (fetched && Object.keys(fetched).length > 0)
+        ? fetched
+        : this.getDefaultTelecomCatalog();
     }
     const schema = this.getPackagesSchema();
     this._selectedPkgCompany = this._selectedPkgCompany || schema[0].key;
@@ -4575,8 +4578,101 @@ class AppController {
     this.drawPackagesCatalogUI();
   }
 
+  getDefaultTelecomCatalog() {
+    return {
+      yemen_mobile: {
+        iconUrl: '',
+        categories: [
+          {
+            id: 'ym_mazaya',
+            title: 'باقات مزايا',
+            badge: 'يمن موبايل',
+            iconUrl: '',
+            offers: [
+              { offerId: 'M1000', offerName: 'مزايا الشهري 1000', price: 1000, offertype: 'M1000', data: '1.5GB', minutes: '200', sms: '100', validity: 'شهر' },
+              { offerId: 'M2000', offerName: 'مزايا الشهري 2000', price: 2000, offertype: 'M2000', data: '4GB', minutes: '400', sms: '200', validity: 'شهر' }
+            ]
+          }
+        ],
+        postpaid_categories: [],
+        fawry: [
+          { name: 'فئة 500', price: 500, code: '500' },
+          { name: 'فئة 1000', price: 1000, code: '1000' },
+          { name: 'فئة 2000', price: 2000, code: '2000' }
+        ]
+      },
+      you: {
+        iconUrl: '',
+        categories: [],
+        fawry: [
+          { name: 'فئة 500', price: 500, code: '500' },
+          { name: 'فئة 1000', price: 1000, code: '1000' }
+        ]
+      },
+      sabafon: {
+        iconUrl: '',
+        categories: [],
+        north_fawry: [
+          { name: '22.5 وحدة', category: '22.5', price: 273, num: '22.5', days: '5 أيام', validity: '5 أيام' },
+          { name: '40 وحدة', category: '40', price: 484, num: '40', days: '8 أيام', validity: '8 أيام' },
+          { name: '60 وحدة', category: '60', price: 726, num: '60', days: '14 يوم', validity: '14 يوم' },
+          { name: '100 وحدة', category: '100', price: 1210, num: '100', days: '50 يوم', validity: '50 يوم' }
+        ],
+        south_fawry: [
+          { name: '600 ريال', category: '600', price: 960, num: '600', days: '7 أيام', validity: '7 أيام' },
+          { name: '1000 ريال', category: '1000', price: 1600, num: '1000', days: '15 يوم', validity: '15 يوم' },
+          { name: '1650 ريال', category: '1650', price: 2640, num: '1650', days: '30 يوم', validity: '30 يوم' }
+        ]
+      },
+      why: { iconUrl: '', categories: [], fawry: [] },
+      aden_net: {
+        iconUrl: '',
+        offers: [
+          { offerId: '20gb', offerName: 'عدن نت 20 جيجا', price: 3000, data: '20 GB', validity: 'شهر', num: '3000' },
+          { offerId: '40gb', offerName: 'عدن نت 40 جيجا', price: 6000, data: '40 GB', validity: 'شهر', num: '6000' },
+          { offerId: '60gb', offerName: 'عدن نت 60 جيجا', price: 9000, data: '60 GB', validity: 'شهر', num: '9000' }
+        ]
+      },
+      yemen_4g: {
+        iconUrl: '',
+        offers: [
+          { offerId: '4g_15gb', offerName: 'يمن فورجي 15 جيجا', price: 2400, data: '15 GB', validity: 'شهر', offertype: '4G_15GB' },
+          { offerId: '4g_25gb', offerName: 'يمن فورجي 25 جيجا', price: 4000, data: '25 GB', validity: 'شهر', offertype: '4G_25GB' },
+          { offerId: '4g_60gb', offerName: 'يمن فورجي 60 جيجا', price: 8000, data: '60 GB', validity: 'شهر', offertype: '4G_60GB' }
+        ],
+        fawry: []
+      },
+      internet: {
+        iconUrl: '',
+        categories: [
+          {
+            id: 'net_1m',
+            title: '1 ميجا',
+            badge: 'ADSL',
+            offers: [
+              { name: '10GB', offerName: '10GB', price: 1575, data: '10GB', validity: 'شهر' },
+              { name: '24GB', offerName: '24GB', price: 3150, data: '24GB', validity: 'شهر' },
+              { name: '100GB', offerName: '100GB', price: 10500, data: '100GB', validity: 'شهر' }
+            ]
+          },
+          {
+            id: 'net_2m',
+            title: '2 ميجا',
+            badge: 'ADSL',
+            offers: [
+              { name: '24GB', offerName: '24GB', price: 2520, data: '24GB', validity: 'شهر' },
+              { name: '50GB', offerName: '50GB', price: 4725, data: '50GB', validity: 'شهر' },
+              { name: '188GB', offerName: '188GB', price: 15750, data: '188GB', validity: 'شهر' }
+            ]
+          }
+        ],
+        fawry: []
+      }
+    };
+  }
+
   drawPackagesCatalogUI() {
-    const pageContent = document.getElementById('pageContent');
+    const pageContent = document.getElementById('pageContentContainer');
     if (!pageContent) return;
 
     const schema = this.getPackagesSchema();
