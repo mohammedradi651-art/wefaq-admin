@@ -1265,29 +1265,99 @@ window.DEFAULT_TELECOM_CATALOG = {
         "title": "باقات كرم",
         "badge": "واي",
         "iconUrl": "",
-        "offers": []
+        "offers": [
+          {
+            "offerName": "باقة كرم 250",
+            "price": 250,
+            "data": "100MB",
+            "validity": "7 أيام",
+            "packageid": "91",
+            "num": "250",
+            "sms": "10",
+            "minutes": "20"
+          },
+          {
+            "offerName": "باقة كرم 500",
+            "price": 500,
+            "data": "250MB",
+            "validity": "30 يوم",
+            "packageid": "92",
+            "num": "500",
+            "sms": "50",
+            "minutes": "50"
+          },
+          {
+            "offerName": "باقة كرم 900",
+            "price": 900,
+            "data": "500MB",
+            "validity": "45 يوم",
+            "packageid": "93",
+            "num": "900",
+            "sms": "100",
+            "minutes": "100"
+          },
+          {
+            "offerName": "باقة كرم 2000",
+            "price": 2000,
+            "data": "1GB",
+            "validity": "60 يوم",
+            "packageid": "94",
+            "num": "2000",
+            "sms": "500",
+            "minutes": "200"
+          }
+        ]
       }
     ],
     "fawry": [
       {
-        "name": "فئة 500",
-        "price": 500,
-        "code": "500"
+        "name": "فئة 180",
+        "price": 218,
+        "code": "180",
+        "num": "180",
+        "validity": "صلاحية 3 أيام"
       },
       {
-        "name": "فئة 1000",
-        "price": 1000,
-        "code": "1000"
+        "name": "فئة 500",
+        "price": 605,
+        "code": "500",
+        "num": "500",
+        "validity": "صلاحية 14 يوم"
+      },
+      {
+        "name": "فئة 900",
+        "price": 1089,
+        "code": "900",
+        "num": "900",
+        "validity": "صلاحية 30 يوم"
       },
       {
         "name": "فئة 2000",
-        "price": 2000,
-        "code": "2000"
+        "price": 2420,
+        "code": "2000",
+        "num": "2000",
+        "validity": "صلاحية 4 أشهر"
       },
       {
-        "name": "فئة 5000",
-        "price": 5000,
-        "code": "5000"
+        "name": "فئة 6000",
+        "price": 7260,
+        "code": "6000",
+        "num": "6000",
+        "validity": "غير محدد"
+      },
+      {
+        "name": "فئة 10000",
+        "price": 12100,
+        "code": "10000",
+        "num": "10000",
+        "validity": "غير محدد"
+      },
+      {
+        "name": "فئة 12000",
+        "price": 14520,
+        "code": "12000",
+        "num": "12000",
+        "validity": "غير محدد"
       }
     ]
   },
