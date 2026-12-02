@@ -1006,7 +1006,7 @@ class AppController {
           </div>
           <button class="btn-bank-action" style="background:${skipVerification ? '#059669' : '#d97706'}; color:#fff; padding:8px 14px; border-radius:8px; font-weight:700;" onclick="app.toggleSkipDeviceVerification('${uid}', ${!skipVerification}, '${this.escapeHtml(customerName)}')">
             <i class="fa-solid ${skipVerification ? 'fa-shield-halved' : 'fa-unlock'}"></i>
-            ${skipVerification ? 'إعادة تفعيل تأكيد الأجهزة' : 'إلغاء تأكيد الأجهزة (Google Play)'}
+            ${skipVerification ? 'إعادة تفعيل تأكيد الأجهزة' : 'إلغاء تأكيد الأجهزة'}
           </button>
         </div>
       `;
