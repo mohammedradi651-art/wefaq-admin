@@ -341,6 +341,9 @@ class AppController {
       case 'sms-templates':
         this.renderSmsTemplatesView();
         break;
+      case 'packages':
+        this.renderPackagesCatalogView();
+        break;
       case 'service-control':
         this.renderServiceControlView();
         break;
@@ -4470,6 +4473,420 @@ class AppController {
       if (btn) {
         btn.disabled = false;
         btn.innerHTML = origHtml;
+      }
+    }
+  }
+
+  // =========================================================================
+  // إدارة الباقات والفوري والأيقونات (0 قراءات إضافية — ضمن Lineage/app_config)
+  // =========================================================================
+  getPackagesSchema() {
+    return [
+      {
+        key: 'yemen_mobile',
+        name: 'يمن موبايل',
+        color: '#b20443',
+        icon: 'fa-sim-card',
+        sections: [
+          { key: 'categories', label: 'باقات الدفع المسبق', type: 'categories' },
+          { key: 'postpaid_categories', label: 'باقات الفوترة', type: 'categories' },
+          { key: 'fawry', label: 'فئات فوري', type: 'flat' }
+        ]
+      },
+      {
+        key: 'you',
+        name: 'يو (YOU)',
+        color: '#d97706',
+        icon: 'fa-tower-cell',
+        sections: [
+          { key: 'categories', label: 'الباقات', type: 'categories' },
+          { key: 'fawry', label: 'فئات فوري', type: 'flat' }
+        ]
+      },
+      {
+        key: 'sabafon',
+        name: 'سبأفون',
+        color: '#0284c7',
+        icon: 'fa-signal',
+        sections: [
+          { key: 'categories', label: 'الباقات', type: 'categories' },
+          { key: 'north_fawry', label: 'فوري الشمال', type: 'flat' },
+          { key: 'south_fawry', label: 'فوري الجنوب', type: 'flat' }
+        ]
+      },
+      {
+        key: 'why',
+        name: 'واي (Y)',
+        color: '#7c3aed',
+        icon: 'fa-wifi',
+        sections: [
+          { key: 'categories', label: 'الباقات', type: 'categories' },
+          { key: 'fawry', label: 'فئات فوري', type: 'flat' }
+        ]
+      },
+      {
+        key: 'aden_net',
+        name: 'عدن نت',
+        color: '#0d9488',
+        icon: 'fa-globe',
+        sections: [
+          { key: 'offers', label: 'الباقات', type: 'flat' }
+        ]
+      },
+      {
+        key: 'yemen_4g',
+        name: 'يمن فورجي (4G)',
+        color: '#0369a1',
+        icon: 'fa-bolt',
+        sections: [
+          { key: 'offers', label: 'الباقات', type: 'flat' },
+          { key: 'fawry', label: 'فئات الرصيد', type: 'flat' }
+        ]
+      },
+      {
+        key: 'internet',
+        name: 'الإنترنت والأرضي',
+        color: '#ea580c',
+        icon: 'fa-router',
+        sections: [
+          { key: 'categories', label: 'باقات الإنترنت', type: 'categories' },
+          { key: 'fawry', label: 'فئات الرصيد', type: 'flat' }
+        ]
+      }
+    ];
+  }
+
+  async renderPackagesCatalogView() {
+    const pageContent = document.getElementById('pageContent');
+    if (!pageContent) return;
+
+    pageContent.innerHTML = `<div class="card" style="padding:36px; text-align:center; color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin"></i> جاري تحميل الباقات والأيقونات...</div>`;
+
+    if (!this._telecomCatalog) {
+      this._telecomCatalog = await window.firebaseService.fetchTelecomCatalog();
+    }
+    const schema = this.getPackagesSchema();
+    this._selectedPkgCompany = this._selectedPkgCompany || schema[0].key;
+    const comp = schema.find(c => c.key === this._selectedPkgCompany) || schema[0];
+    if (!this._selectedPkgSection || !comp.sections.some(s => s.key === this._selectedPkgSection)) {
+      this._selectedPkgSection = comp.sections[0].key;
+    }
+
+    this.drawPackagesCatalogUI();
+  }
+
+  drawPackagesCatalogUI() {
+    const pageContent = document.getElementById('pageContent');
+    if (!pageContent) return;
+
+    const schema = this.getPackagesSchema();
+    const comp = schema.find(c => c.key === this._selectedPkgCompany) || schema[0];
+    const sec = comp.sections.find(s => s.key === this._selectedPkgSection) || comp.sections[0];
+    const catalog = this._telecomCatalog || {};
+    const compData = catalog[comp.key] || {};
+    const compIconUrl = compData.iconUrl || '';
+
+    const companyCardsHtml = schema.map(c => {
+      const active = c.key === comp.key;
+      const cIcon = (catalog[c.key]?.iconUrl || '').trim();
+      return `
+        <button onclick="app.selectPkgCompany('${c.key}')" style="display:flex; align-items:center; gap:10px; padding:11px 15px; border-radius:14px; border:2px solid ${active ? c.color : 'var(--border-light)'}; background:${active ? c.color + '14' : 'var(--bg-card)'}; cursor:pointer; transition:all .15s;">
+          <div style="width:34px; height:34px; border-radius:10px; background:${c.color}; color:#fff; display:flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0;">
+            ${cIcon ? `<img src="${this.escapeHtml(cIcon)}" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display='none'">` : `<i class="fa-solid ${c.icon}"></i>`}
+          </div>
+          <span style="font-weight:800; font-size:13px; color:var(--text-main); white-space:nowrap;">${c.name}</span>
+        </button>
+      `;
+    }).join('');
+
+    const sectionTabsHtml = comp.sections.map(s => {
+      const active = s.key === sec.key;
+      return `
+        <button onclick="app.selectPkgSection('${s.key}')" style="padding:8px 16px; border-radius:10px; border:1px solid ${active ? comp.color : 'var(--border-light)'}; background:${active ? comp.color : 'var(--bg-subtle)'}; color:${active ? '#fff' : 'var(--text-main)'}; font-weight:700; font-size:12.5px; cursor:pointer;">
+          ${s.label}
+        </button>
+      `;
+    }).join('');
+
+    let bodyHtml = '';
+    if (sec.type === 'categories') {
+      const cats = Array.isArray(compData[sec.key]) ? compData[sec.key] : [];
+      bodyHtml = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
+          <div style="font-size:13.5px; font-weight:800; color:var(--text-main);">القوائم (${cats.length})</div>
+          <button class="btn-primary" onclick="app.openAddCategoryModal()" style="padding:8px 15px; font-size:12.5px;">
+            <i class="fa-solid fa-folder-plus"></i> إضافة قائمة باقات جديدة
+          </button>
+        </div>
+        ${cats.length === 0 ? `
+          <div style="padding:28px; text-align:center; background:var(--bg-subtle); border-radius:12px; color:var(--text-muted); font-size:13px;">
+            لم تتم إضافة قوائم مخصصة لهذا القسم بعد (التطبيق يعرض الباقات المدمجة افتراضياً حتى تضيف قوائمك هنا).
+          </div>
+        ` : cats.map((cat, cIdx) => {
+          const offers = Array.isArray(cat.offers) ? cat.offers : [];
+          return `
+            <div style="border:1px solid var(--border-light); border-radius:14px; margin-bottom:16px; overflow:hidden; background:var(--bg-card);">
+              <div style="padding:12px 16px; background:var(--bg-subtle); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; border-bottom:1px solid var(--border-light);">
+                <div style="display:flex; align-items:center; gap:10px;">
+                  ${cat.iconUrl ? `<img src="${this.escapeHtml(cat.iconUrl)}" style="width:32px;height:32px;border-radius:8px;object-fit:cover;">` : `<div style="width:32px;height:32px;border-radius:8px;background:${comp.color}20;color:${comp.color};display:flex;align-items:center;justify-content:center;"><i class="fa-solid fa-layer-group"></i></div>`}
+                  <div>
+                    <div style="font-weight:800; font-size:14px;">${this.escapeHtml(cat.title || 'قائمة')}</div>
+                    <div style="font-size:11px; color:var(--text-muted);">${this.escapeHtml(cat.badge || '')} • ${offers.length} باقة</div>
+                  </div>
+                </div>
+                <div style="display:flex; gap:8px;">
+                  <button class="btn-bank-action" style="color:${comp.color};" onclick="app.openAddOfferModal(${cIdx})"><i class="fa-solid fa-plus"></i> إضافة باقة</button>
+                  <button class="btn-bank-action" style="color:#0284c7;" onclick="app.openEditCategoryModal(${cIdx})"><i class="fa-solid fa-pen"></i> تعديل القائمة</button>
+                  <button class="btn-bank-action" style="color:#dc2626;" onclick="app.deletePkgCategory(${cIdx})"><i class="fa-solid fa-trash"></i></button>
+                </div>
+              </div>
+              <div class="table-responsive">
+                <table class="finance-table" style="margin:0; font-size:12.5px; width:100%;">
+                  <thead>
+                    <tr>
+                      <th>اسم الباقة</th>
+                      <th>السعر</th>
+                      <th>الكود (offerId)</th>
+                      <th>البيانات / الدقائق / الصلاحية</th>
+                      <th>إجراء</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${offers.length === 0 ? `<tr><td colspan="5" style="text-align:center; padding:14px; color:var(--text-muted);">لا توجد باقات داخل هذه القائمة</td></tr>` : offers.map((o, oIdx) => `
+                      <tr>
+                        <td style="font-weight:700;">${this.escapeHtml(o.offerName || o.name || '')}</td>
+                        <td style="font-weight:800; color:${comp.color};">${Number(o.price || 0).toLocaleString()} ر.ي</td>
+                        <td style="font-family:monospace; direction:ltr;">${this.escapeHtml(o.offerId || o.code || o.packageid || '—')}</td>
+                        <td style="font-size:11.5px; color:var(--text-muted);">${this.escapeHtml([o.data, o.minutes, o.sms, o.validity].filter(x => x && x !== '-').join(' • ') || '—')}</td>
+                        <td style="white-space:nowrap;">
+                          <button class="btn-bank-action" style="color:#0284c7;" onclick="app.openEditOfferModal(${cIdx}, ${oIdx})"><i class="fa-solid fa-pen"></i></button>
+                          <button class="btn-bank-action" style="color:#dc2626;" onclick="app.deletePkgOffer(${cIdx}, ${oIdx})"><i class="fa-solid fa-trash"></i></button>
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      `;
+    } else {
+      const items = Array.isArray(compData[sec.key]) ? compData[sec.key] : [];
+      bodyHtml = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
+          <div style="font-size:13.5px; font-weight:800; color:var(--text-main);">العناصر (${items.length})</div>
+          <button class="btn-primary" onclick="app.openAddOfferModal(-1)" style="padding:8px 15px; font-size:12.5px;">
+            <i class="fa-solid fa-plus"></i> إضافة ${sec.label}
+          </button>
+        </div>
+        <div class="table-responsive" style="border:1px solid var(--border-light); border-radius:12px;">
+          <table class="finance-table" style="margin:0; font-size:12.5px; width:100%;">
+            <thead>
+              <tr>
+                <th>الاسم / الفئة</th>
+                <th>السعر</th>
+                <th>الكود / الرقم</th>
+                <th>التفاصيل / الصلاحية</th>
+                <th>إجراء</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${items.length === 0 ? `<tr><td colspan="5" style="text-align:center; padding:22px; color:var(--text-muted);">لم تتم إضافة عناصر مخصصة هنا بعد (يستخدم التطبيق القائمة المدمجة افتراضياً).</td></tr>` : items.map((o, oIdx) => `
+                <tr>
+                  <td style="font-weight:700;">${this.escapeHtml(o.offerName || o.name || o.category || '')}</td>
+                  <td style="font-weight:800; color:${comp.color};">${Number(o.price || 0).toLocaleString()} ر.ي</td>
+                  <td style="font-family:monospace; direction:ltr;">${this.escapeHtml(o.offerId || o.code || o.num || '—')}</td>
+                  <td style="font-size:11.5px; color:var(--text-muted);">${this.escapeHtml([o.data, o.validity, o.days].filter(x => x && x !== '-').join(' • ') || '—')}</td>
+                  <td style="white-space:nowrap;">
+                    <button class="btn-bank-action" style="color:#0284c7;" onclick="app.openEditOfferModal(-1, ${oIdx})"><i class="fa-solid fa-pen"></i></button>
+                    <button class="btn-bank-action" style="color:#dc2626;" onclick="app.deletePkgOffer(-1, ${oIdx})"><i class="fa-solid fa-trash"></i></button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    pageContent.innerHTML = `
+      <div class="card" style="padding:20px; margin-bottom:18px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+          <div>
+            <h2 style="margin:0; font-size:18px; font-weight:900;">إدارة الباقات والفوري والأيقونات</h2>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">تحكم كامل بالباقات وفئات فوري وأسماء القوائم والروابط بأيقونات الشركات — <strong>0 قراءات إضافية</strong> في التطبيق</div>
+          </div>
+          <button id="saveCatalogBtn" class="btn-primary" onclick="app.savePackagesCatalog()" style="padding:10px 20px; font-size:13.5px;">
+            <i class="fa-solid fa-cloud-arrow-up"></i> حفظ ونشر التعديلات للتطبيق
+          </button>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          ${companyCardsHtml}
+        </div>
+      </div>
+
+      <div class="card" style="padding:20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; padding-bottom:14px; margin-bottom:16px; border-bottom:1px solid var(--border-light);">
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            ${sectionTabsHtml}
+          </div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <input type="text" id="compIconUrlInput" value="${this.escapeHtml(compIconUrl)}" placeholder="رابط أيقونة الشركة (اختياري)" style="padding:7px 11px; border:1px solid var(--border-light); border-radius:10px; font-size:12px; min-width:220px; direction:ltr;" onchange="app.updateCompanyIconUrl(this.value)">
+          </div>
+        </div>
+        ${bodyHtml}
+      </div>
+    `;
+  }
+
+  selectPkgCompany(key) {
+    this._selectedPkgCompany = key;
+    const comp = this.getPackagesSchema().find(c => c.key === key);
+    this._selectedPkgSection = comp?.sections?.[0]?.key || 'categories';
+    this.drawPackagesCatalogUI();
+  }
+
+  selectPkgSection(secKey) {
+    this._selectedPkgSection = secKey;
+    this.drawPackagesCatalogUI();
+  }
+
+  updateCompanyIconUrl(url) {
+    this._telecomCatalog = this._telecomCatalog || {};
+    this._telecomCatalog[this._selectedPkgCompany] = this._telecomCatalog[this._selectedPkgCompany] || {};
+    this._telecomCatalog[this._selectedPkgCompany].iconUrl = String(url || '').trim();
+    this.drawPackagesCatalogUI();
+  }
+
+  openAddCategoryModal() {
+    this._editCatIndex = -1;
+    this._openCategoryDialog({ title: '', badge: '', iconUrl: '' });
+  }
+
+  openEditCategoryModal(idx) {
+    this._editCatIndex = idx;
+    const list = this._telecomCatalog?.[this._selectedPkgCompany]?.[this._selectedPkgSection] || [];
+    this._openCategoryDialog(list[idx] || {});
+  }
+
+  _openCategoryDialog(cat) {
+    const title = prompt('اسم القائمة (مثال: باقات مزايا):', cat.title || '');
+    if (title === null || !title.trim()) return;
+    const badge = prompt('الشارة / الوصف القصير (مثال: 4G / دفع مسبق):', cat.badge || '') ?? '';
+    const iconUrl = prompt('رابط أيقونة القائمة (اختياري):', cat.iconUrl || '') ?? '';
+
+    this._telecomCatalog = this._telecomCatalog || {};
+    this._telecomCatalog[this._selectedPkgCompany] = this._telecomCatalog[this._selectedPkgCompany] || {};
+    const arr = Array.isArray(this._telecomCatalog[this._selectedPkgCompany][this._selectedPkgSection])
+      ? [...this._telecomCatalog[this._selectedPkgCompany][this._selectedPkgSection]]
+      : [];
+
+    if (this._editCatIndex >= 0 && arr[this._editCatIndex]) {
+      arr[this._editCatIndex] = { ...arr[this._editCatIndex], title: title.trim(), badge: badge.trim(), iconUrl: iconUrl.trim() };
+    } else {
+      arr.push({ id: 'cat_' + Date.now(), title: title.trim(), badge: badge.trim(), iconUrl: iconUrl.trim(), offers: [] });
+    }
+    this._telecomCatalog[this._selectedPkgCompany][this._selectedPkgSection] = arr;
+    this.drawPackagesCatalogUI();
+  }
+
+  deletePkgCategory(idx) {
+    if (!confirm('هل تريد حذف هذه القائمة وجميع باقاتها؟')) return;
+    const arr = this._telecomCatalog?.[this._selectedPkgCompany]?.[this._selectedPkgSection];
+    if (Array.isArray(arr)) {
+      arr.splice(idx, 1);
+      this.drawPackagesCatalogUI();
+    }
+  }
+
+  openAddOfferModal(catIdx) {
+    this._openOfferDialog(catIdx, -1, {});
+  }
+
+  openEditOfferModal(catIdx, offerIdx) {
+    const compData = this._telecomCatalog?.[this._selectedPkgCompany] || {};
+    const item = catIdx >= 0
+      ? (compData[this._selectedPkgSection]?.[catIdx]?.offers?.[offerIdx] || {})
+      : (compData[this._selectedPkgSection]?.[offerIdx] || {});
+    this._openOfferDialog(catIdx, offerIdx, item);
+  }
+
+  _openOfferDialog(catIdx, offerIdx, item) {
+    const offerName = prompt('اسم الباقة / الفئة:', item.offerName || item.name || item.category || '');
+    if (offerName === null || !offerName.trim()) return;
+    const priceRaw = prompt('السعر (بالريال):', String(item.price || ''));
+    if (priceRaw === null) return;
+    const price = Number(priceRaw) || 0;
+    const code = prompt('كود الباقة / الرقم (offerId / offertype / num):', item.offerId || item.code || item.num || '') ?? '';
+    const data = prompt('البيانات / الإنترنت (مثال: 5GB أو -):', item.data || '-') ?? '-';
+    const minutes = prompt('الدقائق (مثال: 300 أو -):', item.minutes || '-') ?? '-';
+    const sms = prompt('الرسائل (مثال: 100 أو -):', item.sms || '-') ?? '-';
+    const validity = prompt('الصلاحية (مثال: 30 يوم):', item.validity || item.days || 'شهر') ?? '';
+
+    const newItem = {
+      offerName: offerName.trim(),
+      name: offerName.trim(),
+      category: offerName.trim(),
+      price,
+      offerId: code.trim(),
+      offertype: code.trim(),
+      code: code.trim(),
+      num: code.trim() || String(price),
+      data: data.trim() || '-',
+      minutes: minutes.trim() || '-',
+      sms: sms.trim() || '-',
+      validity: validity.trim(),
+      days: validity.trim()
+    };
+
+    this._telecomCatalog = this._telecomCatalog || {};
+    this._telecomCatalog[this._selectedPkgCompany] = this._telecomCatalog[this._selectedPkgCompany] || {};
+
+    if (catIdx >= 0) {
+      const cats = this._telecomCatalog[this._selectedPkgCompany][this._selectedPkgSection] || [];
+      if (!cats[catIdx]) return;
+      cats[catIdx].offers = Array.isArray(cats[catIdx].offers) ? [...cats[catIdx].offers] : [];
+      if (offerIdx >= 0) cats[catIdx].offers[offerIdx] = newItem;
+      else cats[catIdx].offers.push(newItem);
+    } else {
+      const list = Array.isArray(this._telecomCatalog[this._selectedPkgCompany][this._selectedPkgSection])
+        ? [...this._telecomCatalog[this._selectedPkgCompany][this._selectedPkgSection]]
+        : [];
+      if (offerIdx >= 0) list[offerIdx] = newItem;
+      else list.push(newItem);
+      this._telecomCatalog[this._selectedPkgCompany][this._selectedPkgSection] = list;
+    }
+    this.drawPackagesCatalogUI();
+  }
+
+  deletePkgOffer(catIdx, offerIdx) {
+    if (!confirm('هل تريد حذف هذا العنصر؟')) return;
+    const compData = this._telecomCatalog?.[this._selectedPkgCompany] || {};
+    if (catIdx >= 0) {
+      compData[this._selectedPkgSection]?.[catIdx]?.offers?.splice(offerIdx, 1);
+    } else {
+      compData[this._selectedPkgSection]?.splice(offerIdx, 1);
+    }
+    this.drawPackagesCatalogUI();
+  }
+
+  async savePackagesCatalog() {
+    const btn = document.getElementById('saveCatalogBtn');
+    const orig = btn?.innerHTML || '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ...';
+    }
+    try {
+      await window.firebaseService.saveTelecomCatalog(this._telecomCatalog || {});
+      window.showToast('تم حفظ ونشر الباقات والأيقونات للتطبيق بنجاح (0 قراءات إضافية)!', 'success');
+    } catch (e) {
+      window.showToast(e.message || 'تعذر حفظ الباقات', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = orig;
       }
     }
   }

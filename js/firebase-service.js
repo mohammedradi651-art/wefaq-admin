@@ -3348,6 +3348,36 @@ class FirebaseService {
     return true;
   }
 
+  async fetchTelecomCatalog() {
+    const url = `${this.baseUrl}/Lineage/app_config?key=${this.apiKey}`;
+    try {
+      const res = await this._authFetch(url);
+      if (!res.ok) return {};
+      const doc = await res.json();
+      const parsed = this._fromFirestoreValue(doc.fields?.telecom_catalog);
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  async saveTelecomCatalog(catalog) {
+    const url = `${this.baseUrl}/Lineage/app_config?updateMask.fieldPaths=telecom_catalog&key=${this.apiKey}`;
+    const res = await this._authFetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          telecom_catalog: this._toFirestoreValue(catalog || {})
+        }
+      })
+    });
+    if (!res.ok) {
+      throw new Error(`فشل حفظ الباقات والأيقونات (${res.status})`);
+    }
+    return true;
+  }
+
   async getCustomerSkipDeviceVerification(uid) {
     if (!uid) return false;
     const url = `${this.baseUrl}/users/${encodeURIComponent(uid)}?key=${this.apiKey}`;
