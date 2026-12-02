@@ -949,6 +949,131 @@ class AppController {
     });
   }
 
+  async openCustomerDevicesModal(uid, customerName = '') {
+    let overlay = document.getElementById('customerDevicesModal');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'customerDevicesModal';
+      overlay.className = 'modal-overlay';
+      overlay.innerHTML = `
+        <div class="modal-dialog" style="max-width:680px; width:95%;">
+          <div class="modal-header">
+            <h3 id="customerDevicesModalTitle"><i class="fa-solid fa-mobile-screen-button"></i> إدارة وتأكيد أجهزة العميل</h3>
+            <button class="modal-close" onclick="app.closeModal('customerDevicesModal')">&times;</button>
+          </div>
+          <div id="customerDevicesModalBody" class="modal-body" style="max-height:75vh; overflow-y:auto;"></div>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+    }
+
+    const titleEl = document.getElementById('customerDevicesModalTitle');
+    const bodyEl = document.getElementById('customerDevicesModalBody');
+    if (titleEl) {
+      titleEl.innerHTML = `<i class="fa-solid fa-mobile-screen-button"></i> أجهزة العميل: ${this.escapeHtml(customerName || uid)}`;
+    }
+    if (bodyEl) {
+      bodyEl.innerHTML = `<div style="text-align:center; padding:24px; color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin"></i> جاري تحميل الأجهزة...</div>`;
+    }
+    overlay.classList.add('active');
+
+    const devices = await window.firebaseService.fetchCustomerDevices(uid);
+    const renderDevicesHtml = (list) => {
+      const rows = (list || []).map((d) => {
+        const devId = this.escapeHtml(d.deviceId || '—');
+        const model = this.escapeHtml(d.model || 'جهاز غير معروف');
+        const os = this.escapeHtml(d.os || '');
+        const status = d.status || 'approved';
+        const badge = status === 'approved'
+          ? `<span class="badge badge-success">معتمد</span>`
+          : (status === 'blocked'
+              ? `<span class="badge badge-danger">محظور</span>`
+              : `<span class="badge badge-warning">بانتظار التأكيد</span>`);
+        const primaryTag = d.isPrimary ? ` <span class="badge" style="background:#e0f2fe;color:#0369a1;">رئيسي</span>` : '';
+
+        return `
+          <tr>
+            <td style="font-family:monospace; font-weight:700; direction:ltr;">${devId}</td>
+            <td>${model}<div style="font-size:11px;color:var(--text-muted);">${os}</div></td>
+            <td>${badge}${primaryTag}</td>
+            <td style="white-space:nowrap;">
+              ${status !== 'approved' ? `<button class="btn-bank-action" style="color:#059669;" onclick="app.setCustomerDeviceStatus('${uid}', '${devId}', 'approved', '${this.escapeHtml(customerName)}')"><i class="fa-solid fa-check"></i> اعتماد</button>` : ''}
+              ${status !== 'blocked' ? `<button class="btn-bank-action" style="color:#d97706;" onclick="app.setCustomerDeviceStatus('${uid}', '${devId}', 'blocked', '${this.escapeHtml(customerName)}')"><i class="fa-solid fa-ban"></i> حظر</button>` : ''}
+              <button class="btn-bank-action" style="color:#dc2626;" onclick="app.deleteCustomerDevice('${uid}', '${devId}', '${this.escapeHtml(customerName)}')"><i class="fa-solid fa-trash"></i></button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      return `
+        <div style="background:var(--bg-subtle); padding:14px; border-radius:var(--radius-sm); margin-bottom:16px; border:1px solid var(--border-light);">
+          <label style="display:block; font-size:12.5px; font-weight:700; margin-bottom:8px;">
+            إضافة وتأكيد جهاز يدوياً (عند تواصل العميل عبر الواتساب)
+          </label>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <input type="text" id="manualApproveDeviceId" placeholder="أدخل رقم الجهاز (مثال: 33d9aac577cdb877)" style="flex:1; min-width:210px; padding:9px 12px; border:1px solid var(--border-light); border-radius:var(--radius-sm); font-family:monospace; direction:ltr;">
+            <button class="btn-primary" onclick="app.manualApproveCustomerDevice('${uid}', '${this.escapeHtml(customerName)}')" style="padding:9px 16px;">
+              <i class="fa-solid fa-shield-check"></i> تأكيد وإضافة الجهاز
+            </button>
+          </div>
+        </div>
+        <div class="table-responsive" style="border:1px solid var(--border-light); border-radius:var(--radius-sm);">
+          <table class="finance-table" style="margin:0; font-size:12.5px; width:100%;">
+            <thead>
+              <tr>
+                <th>رقم الجهاز</th>
+                <th>الموديل / النظام</th>
+                <th>الحالة</th>
+                <th>إجراء</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows || '<tr><td colspan="4" style="text-align:center; padding:18px; color:var(--text-muted);">لا توجد أجهزة مسجلة لهذا العميل حالياً</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      `;
+    };
+
+    if (bodyEl) bodyEl.innerHTML = renderDevicesHtml(devices);
+  }
+
+  async manualApproveCustomerDevice(uid, customerName = '') {
+    const input = document.getElementById('manualApproveDeviceId');
+    const deviceId = (input?.value || '').trim();
+    if (!deviceId) {
+      this.showToast('يرجى إدخال رقم الجهاز أولاً', 'warning');
+      return;
+    }
+    try {
+      await window.firebaseService.approveOrAddCustomerDevice(uid, { deviceId, status: 'approved' });
+      this.showToast('تم تأكيد وإضافة الجهاز بنجاح', 'success');
+      await this.openCustomerDevicesModal(uid, customerName);
+    } catch (e) {
+      this.showToast(e.message || 'تعذر اعتماد الجهاز', 'error');
+    }
+  }
+
+  async setCustomerDeviceStatus(uid, deviceId, status, customerName = '') {
+    try {
+      await window.firebaseService.approveOrAddCustomerDevice(uid, { deviceId, status });
+      this.showToast(status === 'approved' ? 'تم اعتماد الجهاز بنجاح' : 'تم حظر الجهاز', 'success');
+      await this.openCustomerDevicesModal(uid, customerName);
+    } catch (e) {
+      this.showToast(e.message || 'تعذر تحديث حالة الجهاز', 'error');
+    }
+  }
+
+  async deleteCustomerDevice(uid, deviceId, customerName = '') {
+    try {
+      await window.firebaseService.removeCustomerDevice(uid, deviceId);
+      this.showToast('تم حذف الجهاز', 'success');
+      await this.openCustomerDevicesModal(uid, customerName);
+    } catch (e) {
+      this.showToast(e.message || 'تعذر حذف الجهاز', 'error');
+    }
+  }
+
   async showCustomerDetails(customerId) {
     const state = this.engine.getState();
     let customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
@@ -1056,6 +1181,9 @@ class AppController {
           </button>
           <button class="btn-bank-action" style="color:#d97706;" onclick="app.closeModal('customerDetailModal'); app.openWithdrawForCustomer('${customer.id || targetUid}')">
             <i class="fa-solid fa-hand-holding-dollar"></i> سحب
+          </button>
+          <button class="btn-bank-action" style="color:#0f766e;" onclick="app.openCustomerDevicesModal('${targetUid}', '${this.escapeHtml(customer.name || '')}')">
+            <i class="fa-solid fa-mobile-screen-button"></i> تأكيد الأجهزة
           </button>
         </div>
       </div>

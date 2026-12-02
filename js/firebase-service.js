@@ -3348,6 +3348,89 @@ class FirebaseService {
     return true;
   }
 
+  async fetchCustomerDevices(uid) {
+    if (!uid) return [];
+    const url = `${this.baseUrl}/users/${encodeURIComponent(uid)}/user_devices/${encodeURIComponent(uid)}?key=${this.apiKey}`;
+    try {
+      const res = await this._authFetch(url);
+      if (res.status === 404) return [];
+      if (!res.ok) return [];
+      const doc = await res.json();
+      const list = this._fromFirestoreValue(doc.fields?.devices);
+      return Array.isArray(list) ? list.filter(Boolean) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async approveOrAddCustomerDevice(uid, { deviceId, status = 'approved', model = 'جهاز معتمد من الإدارة', os = 'Android' }) {
+    const cleanId = String(deviceId || '').trim();
+    if (!uid || !cleanId) throw new Error('رقم الجهاز مطلوب');
+
+    const devices = await this.fetchCustomerDevices(uid);
+    const idx = devices.findIndex(d => String(d.deviceId || '').trim() === cleanId);
+    const nowMs = Date.now();
+
+    if (idx !== -1) {
+      devices[idx] = {
+        ...devices[idx],
+        status,
+        verifiedVia: status === 'approved' ? 'admin_panel' : (devices[idx].verifiedVia || ''),
+        lastActive: nowMs
+      };
+    } else {
+      devices.unshift({
+        deviceId: cleanId,
+        hardwareId: '',
+        model,
+        os,
+        isPrimary: devices.length === 0,
+        status,
+        verifiedVia: 'admin_panel',
+        lastActive: nowMs,
+        requestedAt: this._yemenIso()
+      });
+    }
+
+    const url = `${this.baseUrl}/users/${encodeURIComponent(uid)}/user_devices/${encodeURIComponent(uid)}?updateMask.fieldPaths=devices&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`;
+    const res = await this._authFetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          devices: this._toFirestoreValue(devices),
+          updatedAt: { timestampValue: new Date().toISOString() }
+        }
+      })
+    });
+    if (!res.ok) {
+      throw new Error(`تعذر تحديث أجهزة العميل (${res.status})`);
+    }
+    return devices;
+  }
+
+  async removeCustomerDevice(uid, deviceId) {
+    const cleanId = String(deviceId || '').trim();
+    if (!uid || !cleanId) return [];
+    const devices = await this.fetchCustomerDevices(uid);
+    const filtered = devices.filter(d => String(d.deviceId || '').trim() !== cleanId);
+    const url = `${this.baseUrl}/users/${encodeURIComponent(uid)}/user_devices/${encodeURIComponent(uid)}?updateMask.fieldPaths=devices&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`;
+    const res = await this._authFetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          devices: this._toFirestoreValue(filtered),
+          updatedAt: { timestampValue: new Date().toISOString() }
+        }
+      })
+    });
+    if (!res.ok) {
+      throw new Error(`تعذر حذف الجهاز (${res.status})`);
+    }
+    return filtered;
+  }
+
   async sendSmsGateway({ templateKey, phone, vars = {}, customMessage = '' }) {
     if (!phone || String(phone).trim().length < 8) return false;
     try {
