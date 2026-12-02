@@ -4649,7 +4649,12 @@ class AppController {
             <div style="border:1px solid var(--border-light); border-radius:14px; margin-bottom:16px; overflow:hidden; background:var(--bg-card);">
               <div style="padding:12px 16px; background:var(--bg-subtle); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; border-bottom:1px solid var(--border-light);">
                 <div style="display:flex; align-items:center; gap:10px;">
-                  ${cat.iconUrl ? `<img src="${this.escapeHtml(cat.iconUrl)}" style="width:32px;height:32px;border-radius:8px;object-fit:cover;">` : `<div style="width:32px;height:32px;border-radius:8px;background:${comp.color}20;color:${comp.color};display:flex;align-items:center;justify-content:center;"><i class="fa-solid fa-layer-group"></i></div>`}
+                  ${(() => {
+                    const catIcon = (cat.iconUrl || cat.imageAsset || comp.logo || '').trim();
+                    return catIcon
+                      ? `<div style="width:34px;height:34px;border-radius:9px;background:#fff;border:1px solid var(--border-light);display:flex;align-items:center;justify-content:center;padding:3px;overflow:hidden;"><img src="${this.escapeHtml(catIcon)}" style="width:100%;height:100%;object-fit:contain;" onerror="this.style.display='none'"></div>`
+                      : `<div style="width:34px;height:34px;border-radius:9px;background:${comp.color}20;color:${comp.color};display:flex;align-items:center;justify-content:center;"><i class="fa-solid fa-layer-group"></i></div>`;
+                  })()}
                   <div>
                     <div style="font-weight:800; font-size:14px;">${this.escapeHtml(cat.title || 'قائمة')}</div>
                     <div style="font-size:11px; color:var(--text-muted);">${this.escapeHtml(cat.badge || '')} • ${offers.length} باقة</div>
