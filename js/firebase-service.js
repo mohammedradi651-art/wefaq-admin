@@ -1,13 +1,13 @@
 /**
  * firebase-service.js - خدمة استيراد ومزامنة أرصدة العملاء والعمليات الحقيقية من Firebase Firestore
- * تطبيق القحوم للسداد الإلكتروني
+ * تطبيق وفاق للسداد الإلكتروني
  */
 
 class FirebaseService {
   constructor(engine) {
     this.engine = engine;
-    this.projectId = 'al-qahoum';
-    this.apiKey = 'AIzaSyDGni5MZHZTzmenWIL5qJQf-eJym86l6ec';
+    this.projectId = 'wafaq-40a74';
+    this.apiKey = 'AIzaSyAkFkVUFR9ztMLSAYvrdZyV6WnXtRcStSQ';
     this.baseUrl = `https://firestore.googleapis.com/v1/projects/${this.projectId}/databases/(default)/documents`;
     this._summaryLoaded = false;
   }
@@ -923,7 +923,7 @@ class FirebaseService {
         title: f.title?.stringValue || '',
         body: f.body?.stringValue || '',
         type: f.type?.stringValue || 'general',
-        sender: f.sender?.stringValue || 'إدارة القحوم',
+        sender: f.sender?.stringValue || 'إدارة وفاق',
         updatedAt: f.updatedAt?.timestampValue || f.updatedAt?.stringValue || f.createdAt?.timestampValue || ''
       };
 
@@ -941,7 +941,7 @@ class FirebaseService {
           body: item.body?.stringValue || '',
           date: formattedDate || dateRaw,
           type: item.type?.stringValue || 'general',
-          sender: item.sender?.stringValue || 'إدارة القحوم',
+          sender: item.sender?.stringValue || 'إدارة وفاق',
           createdAt: createdRaw
         };
       });
@@ -969,7 +969,7 @@ class FirebaseService {
   // إعدادات ومفاتيح إرسال الإشعارات السحابية الرسمية FCM V1
   // ==========================================
   _fcmV1Config = {
-    projectId: 'al-qahoum'
+    projectId: 'wafaq-40a74'
   };
   _cachedFcmAccessToken = null;
   _cachedFcmTokenExpiry = 0;
@@ -1039,7 +1039,7 @@ class FirebaseService {
     }
 
     const androidNotif = {
-      channel_id: 'alqahoum_notifications_channel',
+      channel_id: 'wefaq_notifications_channel',
       icon: 'ic_notification',
       sound: 'default',
       notification_priority: 'PRIORITY_MAX',
@@ -1160,7 +1160,7 @@ class FirebaseService {
       body: cleanBody,
       date: dateFormatted,
       type: type || 'general',
-      sender: 'إدارة القحوم',
+      sender: 'إدارة وفاق',
       createdAt: nowYemenIso
     };
 
@@ -1171,7 +1171,7 @@ class FirebaseService {
         id: { stringValue: notifId },
         title: { stringValue: cleanTitle },
         body: { stringValue: cleanBody },
-        sender: { stringValue: 'إدارة القحوم' },
+        sender: { stringValue: 'إدارة وفاق' },
         type: { stringValue: type || 'general' },
         updatedAt: { timestampValue: nowUtcIso },
         createdAt: { timestampValue: nowUtcIso },
@@ -1185,7 +1185,7 @@ class FirebaseService {
                   body: { stringValue: String(a.body || '') },
                   date: { stringValue: String(a.date || '') },
                   type: { stringValue: String(a.type || 'general') },
-                  sender: { stringValue: String(a.sender || 'إدارة القحوم') },
+                  sender: { stringValue: String(a.sender || 'إدارة وفاق') },
                   createdAt: { stringValue: String(a.createdAt || nowYemenIso) }
                 }
               }
@@ -1226,7 +1226,7 @@ class FirebaseService {
         id: { stringValue: latest ? latest.id : '' },
         title: { stringValue: latest ? latest.title : '' },
         body: { stringValue: latest ? latest.body : '' },
-        sender: { stringValue: latest ? latest.sender : 'إدارة القحوم' },
+        sender: { stringValue: latest ? latest.sender : 'إدارة وفاق' },
         type: { stringValue: latest ? latest.type : 'general' },
         updatedAt: { timestampValue: nowIso },
         announcements: {
@@ -1239,7 +1239,7 @@ class FirebaseService {
                   body: { stringValue: String(a.body || '') },
                   date: { stringValue: String(a.date || '') },
                   type: { stringValue: String(a.type || 'general') },
-                  sender: { stringValue: String(a.sender || 'إدارة القحوم') },
+                  sender: { stringValue: String(a.sender || 'إدارة وفاق') },
                   createdAt: { stringValue: String(a.createdAt || nowYemenIso) }
                 }
               }
@@ -1271,7 +1271,7 @@ class FirebaseService {
         id: { stringValue: '' },
         title: { stringValue: '' },
         body: { stringValue: '' },
-        sender: { stringValue: 'إدارة القحوم' },
+        sender: { stringValue: 'إدارة وفاق' },
         type: { stringValue: 'general' },
         updatedAt: { timestampValue: nowIso },
         announcements: {
@@ -1475,7 +1475,7 @@ class FirebaseService {
     this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after deposit:', e));
 
     // 5. إرسال إشعار قبول الإيداع لحساب العميل في التطبيق حصرياً + رسالة SMS
-    const adminCreditBody = `القحوم موبايل | تم إيداع مبلغ ${numAmount.toLocaleString()} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: ${newBalance.toLocaleString()} ريال.`;
+    const adminCreditBody = `وفاق موبايل | تم إيداع مبلغ ${numAmount.toLocaleString()} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: ${newBalance.toLocaleString()} ريال.`;
     this.sendPersonalNotification(uid, {
       title: 'إيداع رصيد بواسطة الإدارة',
       body: adminCreditBody,
@@ -1796,8 +1796,8 @@ class FirebaseService {
     // 1. التحقق بالـ UID مباشرة وبالبريد/الهاتف عبر accounts:lookup
     const candidateEmails = [...new Set([
       rawEmail,
-      localPhone ? `${localPhone}@alqahoum.com` : '',
-      rawPhoneDigits ? `${rawPhoneDigits}@alqahoum.com` : ''
+      localPhone ? `${localPhone}@wefaq.com` : '',
+      rawPhoneDigits ? `${rawPhoneDigits}@wefaq.com` : ''
     ].filter(Boolean))];
 
     const candidatePhones = [...new Set([
@@ -3336,7 +3336,7 @@ class FirebaseService {
       throw new Error(`فشل حفظ قوالب الرسائل (${res.status})`);
     }
     try {
-      await this._authFetch('https://alqahoum2.vercel.app/api/sms-gateway', {
+      await this._authFetch('https://wefaq2.vercel.app/api/sms-gateway', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -3495,7 +3495,7 @@ class FirebaseService {
   async sendSmsGateway({ templateKey, phone, vars = {}, customMessage = '' }) {
     if (!phone || String(phone).trim().length < 8) return false;
     try {
-      const res = await this._authFetch('https://alqahoum2.vercel.app/api/sms-gateway', {
+      const res = await this._authFetch('https://wefaq2.vercel.app/api/sms-gateway', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

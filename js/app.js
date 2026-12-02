@@ -1,5 +1,5 @@
 /**
- * app.js - وحدة التحكم التفاعلية وعرض الصفحات للوحة تحكم "القحوم للسداد الإلكتروني"
+ * app.js - وحدة التحكم التفاعلية وعرض الصفحات للوحة تحكم "وفاق للسداد الإلكتروني"
  */
 
 class AppController {
@@ -2357,7 +2357,7 @@ class AppController {
     const receiptHtml = `
       <div style="text-align:center; padding-bottom:16px; border-bottom:2px dashed var(--border-color); margin-bottom:16px;">
         <img src="assets/images/logo.jpg" style="width:60px; height:60px; border-radius:14px; object-fit:cover; margin-bottom:8px;" onerror="this.src='assets/images/log.png'" />
-        <h2 style="font-size:18px; color:var(--primary); font-weight:800;">القحوم للسداد الإلكتروني</h2>
+        <h2 style="font-size:18px; color:var(--primary); font-weight:800;">وفاق للسداد الإلكتروني</h2>
         <span style="font-size:12px; color:var(--text-muted);">سند قيد مالي إلكتروني معتمد</span>
       </div>
 
@@ -2499,7 +2499,7 @@ class AppController {
         <div class="page-header">
           <div class="page-title-box">
             <h1><i class="fa-solid fa-bullhorn" style="color:var(--primary); margin-left:8px;"></i> إرسال إشعارات للعملاء</h1>
-            <span style="font-size:12px; color:var(--text-muted);">بث فوري لجميع مستخدمي تطبيق القحوم موبايل (يظهر كإشعار في شريط الجوال وفي شاشة الإعلانات بالتطبيق)</span>
+            <span style="font-size:12px; color:var(--text-muted);">بث فوري لجميع مستخدمي تطبيق وفاق موبايل (يظهر كإشعار في شريط الجوال وفي شاشة الإعلانات بالتطبيق)</span>
           </div>
           <div class="page-actions-group">
             <span class="badge" style="background:rgba(16,185,129,0.1); color:#10b981; border:1px solid rgba(16,185,129,0.2); padding:8px 14px; border-radius:20px; font-weight:700; font-size:12px; display:inline-flex; align-items:center; gap:6px;">
@@ -2578,7 +2578,7 @@ class AppController {
                         <td style="font-size:12px; color:var(--text-muted); font-family:monospace;">${a.date || (a.createdAt ? (window.yemenTime ? window.yemenTime.formatDateTime(a.createdAt) : a.createdAt.split('T')[0]) : '-')}</td>
                         <td style="font-weight:700; color:var(--text-main); font-size:13px;">${a.title}</td>
                         <td style="font-size:13px; color:var(--text-muted); line-height:1.5;">${a.body}</td>
-                        <td style="font-size:12px;"><span class="tag-pill">${a.sender || 'إدارة القحوم'}</span></td>
+                        <td style="font-size:12px;"><span class="tag-pill">${a.sender || 'إدارة وفاق'}</span></td>
                         <td style="text-align:center;">
                           <button onclick="app.deleteBroadcastNotification('${a.id}', '${a.title.replace(/'/g, "\\'")}')" title="حذف هذا الإشعار من التطبيق" style="background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.2); color:#ef4444; width:30px; height:30px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:0.2s;" onmouseover="this.style.background='#ef4444';this.style.color='#fff';" onmouseout="this.style.background='rgba(239,68,68,0.08)';this.style.color='#ef4444';">
                             <i class="fa-solid fa-trash-can" style="font-size:12px;"></i>
@@ -4184,7 +4184,7 @@ class AppController {
         enabled: true,
         label: 'تسديدات الاتصالات (عند التفعيل عبر الرسائل)',
         varsHint: '{amount} , {phone} , {balance}',
-        text: 'القحوم موبايل | تم تسديد مبلغ {amount} ريال بنجاح\nتـ : {phone} رصيدك الحالي: {balance} ريال.'
+        text: 'وفاق موبايل | تم تسديد مبلغ {amount} ريال بنجاح\nتـ : {phone} رصيدك الحالي: {balance} ريال.'
       },
       transfer_sender: {
         enabled: true,
@@ -4208,7 +4208,7 @@ class AppController {
         enabled: true,
         label: 'إضافة رصيد من لوحة التحكم',
         varsHint: '{amount} , {balance}',
-        text: 'القحوم موبايل | تم إيداع مبلغ {amount} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: {balance} ريال.'
+        text: 'وفاق موبايل | تم إيداع مبلغ {amount} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: {balance} ريال.'
       },
       deposit_approved: {
         enabled: true,

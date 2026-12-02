@@ -1,5 +1,5 @@
 /**
- * data.js - قاعدة البيانات والتهيئة الأولية لنظام القحوم للسداد الإلكتروني
+ * data.js - قاعدة البيانات والتهيئة الأولية لنظام وفاق للسداد الإلكتروني
  * تصفير كافة الأرقام لبداية تشغيل حقيقية والاعتماد المباشر على API المزود
  */
 
@@ -10,8 +10,8 @@ const DEFAULT_STATE = {
   users: [
     {
       id: 'usr-1',
-      name: 'القحوم موبايل',
-      phone: '771042329',
+      name: 'وفاق موبايل',
+      phone: '781032368',
       role: 'super_admin',
       roleTitle: 'مدير عام بصلاحيات كاملة',
       status: 'active',
@@ -60,7 +60,7 @@ const DEFAULT_STATE = {
   auditLogs: [
     {
       id: 'AUD-START-001',
-      user: 'القحوم موبايل',
+      user: 'وفاق موبايل',
       role: 'super_admin',
       action: 'system_initialized',
       actionTitle: 'بدء تشغيل النظام الفعلي الحي وتصفير الأرصدة',
@@ -75,7 +75,7 @@ const DEFAULT_STATE = {
 
   // 9. إعدادات النظام والتطبيق
   settings: {
-    appName: 'القحوم للسداد الإلكتروني',
+    appName: 'وفاق للسداد الإلكتروني',
     currency: 'ريال يمني',
     currencySymbol: 'ر.ي',
     theme: 'light',

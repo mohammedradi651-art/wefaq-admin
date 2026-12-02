@@ -1,5 +1,5 @@
 /**
- * auth.js - إدارة تسجيل الدخول والصلاحيات والأدوار لنظام القحوم
+ * auth.js - إدارة تسجيل الدخول والصلاحيات والأدوار لنظام وفاق
  */
 
 const SESSION_USER_KEY = 'alqahoum_active_session_v1';
@@ -65,7 +65,7 @@ class AuthManager {
 
     const user = data.user || {
       id: 'usr-1',
-      name: 'القحوم موبايل',
+      name: 'وفاق موبايل',
       phone: cleanPhone,
       role: 'super_admin',
       roleTitle: 'مدير عام بصلاحيات كاملة'

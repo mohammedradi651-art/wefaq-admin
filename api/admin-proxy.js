@@ -115,7 +115,7 @@ module.exports = async function handler(req, res) {
           message: 'ADMIN_LOGIN_PASSWORD is not configured in Vercel',
         });
       }
-      if (phone === '771042329' && password === expectedPassword) {
+      if (phone === '781032368' && password === expectedPassword) {
         const sessionToken = signAdminSession({
           phone,
           role: 'super_admin',
@@ -126,8 +126,8 @@ module.exports = async function handler(req, res) {
           sessionToken,
           user: {
             id: 'usr-1',
-            name: 'القحوم موبايل',
-            phone: '771042329',
+            name: 'وفاق موبايل',
+            phone: '781032368',
             role: 'super_admin',
             roleTitle: 'مدير عام بصلاحيات كاملة',
           },
