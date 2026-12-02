@@ -1045,7 +1045,7 @@ class AppController {
             إضافة وتأكيد جهاز يدوياً (عند تواصل العميل عبر الواتساب)
           </label>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <input type="text" id="manualApproveDeviceId" placeholder="أدخل رقم الجهاز (مثال: 33d9aac577cdb877)" style="flex:1; min-width:210px; padding:9px 12px; border:1px solid var(--border-light); border-radius:var(--radius-sm); font-family:monospace; direction:ltr;">
+            <input type="text" id="manualApproveDeviceId" placeholder=" أدخل رقم الجهاز" style="flex:1; min-width:210px; padding:9px 12px; border:1px solid var(--border-light); border-radius:var(--radius-sm); font-family:monospace; direction:ltr;">
             <button class="btn-primary" onclick="app.manualApproveCustomerDevice('${uid}', '${this.escapeHtml(customerName)}')" style="padding:9px 16px;">
               <i class="fa-solid fa-shield-check"></i> تأكيد وإضافة الجهاز
             </button>
