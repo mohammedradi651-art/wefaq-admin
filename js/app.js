@@ -386,6 +386,48 @@ class AppController {
             <strong class="diff-amount">-${diff.toLocaleString()} ريال</strong>
           </div>
         </div>
+
+        <!-- محتوى التبويب 4: بانرات الشاشة الرئيسية -->
+        <div id="ratesTabContent_banners" style="display: ${activeTab === 'banners' ? 'block' : 'none'};">
+          <div class="finance-card" style="padding:24px; border-top-color:#b91c1c;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:16px;">
+              <div>
+                <h3 style="margin:0 0 4px 0; font-size:16px; font-weight:800;">
+                  <i class="fa-solid fa-images" style="color:#b91c1c; margin-left:8px;"></i> بانرات الشاشة الرئيسية
+                </h3>
+                <span style="font-size:12px; color:var(--text-muted);">
+                  ضع رابط صورة مباشرة لكل إعلان. يدعم أكثر من صورتين، ويحفظ التطبيق الصور على الجهاز بعد أول تحميل.
+                </span>
+              </div>
+              <button type="button" class="btn-secondary" onclick="app.addHomeBannerInput()" style="font-weight:700;">
+                <i class="fa-solid fa-plus" style="margin-left:6px;"></i> إضافة بانر
+              </button>
+            </div>
+
+            <div id="homeBannerInputs" style="display:flex; flex-direction:column; gap:12px;">
+              ${homeBanners.length === 0 ? `
+                <div class="login-field home-banner-row" style="margin:0;">
+                  <input type="url" class="form-control home-banner-url-input" dir="ltr" placeholder="https://example.com/banner.jpg" />
+                </div>
+              ` : homeBanners.map((url, index) => `
+                <div class="login-field home-banner-row" style="margin:0;">
+                  <div style="display:flex; gap:8px; align-items:center;">
+                    <input type="url" class="form-control home-banner-url-input" dir="ltr" value="${url.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" placeholder="https://example.com/banner.jpg" style="direction:ltr; text-align:left;" />
+                    <button type="button" onclick="this.closest('.home-banner-row').remove()" title="حذف البانر" style="width:42px; height:42px; flex:none; border:none; border-radius:10px; background:#fef2f2; color:#dc2626; cursor:pointer;">
+                      <i class="fa-solid fa-trash"></i>
+                    </button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+
+            <div style="display:flex; justify-content:flex-end; margin-top:18px;">
+              <button class="btn-primary" onclick="app.saveAppConfigToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:10px 24px; font-weight:700;">
+                <i class="fa-solid fa-floppy-disk" style="margin-left:6px;"></i> حفظ البانرات في فايربيس
+              </button>
+            </div>
+          </div>
+        </div>
       `;
     }
 
@@ -2734,6 +2776,9 @@ class AppController {
       message: 'يرجى تحديث التطبيق إلى أحدث إصدار لمتابعة استخدامه والتمتع بأحدث الميزات والخدمات.',
       play_store_url: 'https://play.google.com/store/apps/details?id=com.alqahoum.app'
     };
+    const homeBanners = Array.isArray(config.home_banners)
+      ? config.home_banners.filter(url => typeof url === 'string' && /^https?:\/\//i.test(url.trim()))
+      : [];
 
     if (!this.currentRatesTab) this.currentRatesTab = 'rates';
     const activeTab = this.currentRatesTab;
@@ -2765,6 +2810,9 @@ class AppController {
         </button>
         <button class="rates-tab-btn ${activeTab === 'update' ? 'active' : ''}" onclick="app.switchRatesTab('update')">
           <i class="fa-solid fa-mobile-screen-button"></i> إعدادات وتحديث التطبيق
+        </button>
+        <button class="rates-tab-btn ${activeTab === 'banners' ? 'active' : ''}" onclick="app.switchRatesTab('banners')">
+          <i class="fa-solid fa-images"></i> بانرات الشاشة الرئيسية
         </button>
       </div>
 
@@ -2976,7 +3024,7 @@ class AppController {
 
   switchRatesTab(tabId) {
     this.currentRatesTab = tabId;
-    ['rates', 'vip', 'update'].forEach(t => {
+    ['rates', 'vip', 'update', 'banners'].forEach(t => {
       const el = document.getElementById(`ratesTabContent_${t}`);
       if (el) el.style.display = (t === tabId) ? 'block' : 'none';
     });
@@ -2984,6 +3032,23 @@ class AppController {
       const clickAttr = btn.getAttribute('onclick') || '';
       btn.classList.toggle('active', clickAttr.includes(`'${tabId}'`));
     });
+  }
+
+  addHomeBannerInput() {
+    const container = document.getElementById('homeBannerInputs');
+    if (!container) return;
+    const row = document.createElement('div');
+    row.className = 'login-field home-banner-row';
+    row.style.margin = '0';
+    row.innerHTML = `
+      <div style="display:flex; gap:8px; align-items:center;">
+        <input type="url" class="form-control home-banner-url-input" dir="ltr" placeholder="https://example.com/banner.jpg" style="direction:ltr; text-align:left;" />
+        <button type="button" onclick="this.closest('.home-banner-row').remove()" title="حذف البانر" style="width:42px; height:42px; flex:none; border:none; border-radius:10px; background:#fef2f2; color:#dc2626; cursor:pointer;">
+          <i class="fa-solid fa-trash"></i>
+        </button>
+      </div>
+    `;
+    container.appendChild(row);
   }
 
   filterRatesCards(query) {
@@ -3194,6 +3259,13 @@ class AppController {
 
     if (!this.appConfigData.custom_rates) {
       this.appConfigData.custom_rates = {};
+    }
+
+    const bannerInputs = document.querySelectorAll('.home-banner-url-input');
+    if (bannerInputs.length > 0) {
+      this.appConfigData.home_banners = Array.from(bannerInputs)
+        .map(input => input.value.trim())
+        .filter(url => /^https?:\/\//i.test(url));
     }
 
     // 3. الحفظ في فايربيس
