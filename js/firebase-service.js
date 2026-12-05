@@ -1145,9 +1145,7 @@ class FirebaseService {
       throw new Error('يرجى كتابة عنوان الإشعار ونص الرسالة.');
     }
 
-    // 1. إرسال إشعار سحابي حقيقي V1 لسيرفرات جوجل لإيقاظ الهواتف المغلقة فوراً
-    await this.sendFcmV1PushNotification({ title: cleanTitle, body: cleanBody, type });
-
+    // 1. حفظ الإشعار العام أولاً في مصفوفة واحدة داخل المستند المشترك
     const { announcements } = await this.fetchBroadcastNotifications();
     const notifId = `ann_${Date.now()}`;
     const nowUtcIso = new Date().toISOString();
@@ -1206,6 +1204,15 @@ class FirebaseService {
       const errText = await res.text();
       throw new Error(`فشل إرسال الإشعار لفايربيس (كود ${res.status}): ${errText}`);
     }
+
+    // 2. إرسال الإشعار السحابي بعد نجاح الحفظ، كي لا يكون الإشعار سحابياً فقط
+    await this.sendFcmV1PushNotification({
+      title: cleanTitle,
+      body: cleanBody,
+      type
+    }).catch(e => {
+      console.warn('Saved broadcast notification, but FCM push failed:', e);
+    });
 
     return newAnnouncement;
   }
@@ -1689,7 +1696,7 @@ class FirebaseService {
 
       const unreadCount = list.filter(n => !n.isRead).length;
 
-      await this._authFetch(url, {
+      const saveRes = await this._authFetch(url, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1701,6 +1708,11 @@ class FirebaseService {
           }
         })
       });
+
+      if (!saveRes.ok) {
+        const errText = await saveRes.text();
+        throw new Error(`فشل حفظ الإشعار الشخصي في المصفوفة (كود ${saveRes.status}): ${errText}`);
+      }
 
       // إرسال الإشعار السحابي FCM V1 لهاتف العميل مباشرة لإيقاظ التطبيق في الخلفية
       await this.sendPersonalFcmPush(uid, {
